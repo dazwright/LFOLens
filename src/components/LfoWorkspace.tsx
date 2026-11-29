@@ -7,6 +7,8 @@ import {
   Dices,
   Lock,
   Radio,
+  Redo2,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react';
@@ -96,6 +98,13 @@ interface LfoWorkspaceProps {
   onFilterModeChange: (mode: FilterMode) => void;
   onMasterVolumeChange: (vol: number) => void;
   onWetDryMixChange: (mix: number) => void;
+  onModDepthMultiplierChange: (mult: number) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  nextUndoLabel: string | null;
+  nextRedoLabel: string | null;
+  onUndo: () => void;
+  onRedo: () => void;
   onLearnCapture: (paramId: string) => void;
   onClearModulation: (lfoId: number) => void;
   onBeginGesture: (label: string) => void;
@@ -161,6 +170,13 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
   onFilterModeChange,
   onMasterVolumeChange,
   onWetDryMixChange,
+  onModDepthMultiplierChange,
+  canUndo,
+  canRedo,
+  nextUndoLabel,
+  nextRedoLabel,
+  onUndo,
+  onRedo,
   onLearnCapture,
   onClearModulation,
   onBeginGesture,
@@ -628,7 +644,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* 1. TOP STEREO OUTPUT BAR: TWIN VU METERS + REAL-TIME SPECTRAL ANALYZER + WET/DRY MIX + OUTPUT DIAL */}
+      {/* 1. TOP STEREO OUTPUT BAR: TWIN VU METERS + REAL-TIME SPECTRAL ANALYZER + UNDO/REDO + WET/DRY + MOD DEPTH + OUTPUT */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="flex flex-wrap items-center gap-3.5">
           <VuMeterPair />
@@ -643,7 +659,45 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+          {/* Undo / Redo Hardware Rocker Pair */}
+          <div
+            className="flex items-center rounded-[3px] border border-[#343a46] bg-[#14171d] text-[#e8ebf0] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+            role="group"
+            aria-label="Undo and Redo History"
+          >
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label={nextUndoLabel ? `Undo: ${nextUndoLabel}` : 'Undo'}
+              title={
+                nextUndoLabel
+                  ? `Undo: ${nextUndoLabel} (⌘Z / Ctrl+Z)`
+                  : 'Nothing to undo (⌘Z / Ctrl+Z)'
+              }
+              className="flex items-center gap-1 border-r border-white/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">UNDO</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label={nextRedoLabel ? `Redo: ${nextRedoLabel}` : 'Redo'}
+              title={
+                nextRedoLabel
+                  ? `Redo: ${nextRedoLabel} (⇧⌘Z / Ctrl+Y)`
+                  : 'Nothing to redo (⇧⌘Z / Ctrl+Y)'
+              }
+              className="flex items-center gap-1 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">REDO</span>
+            </button>
+          </div>
+
           <RotaryKnob
             midiId="global.wetDry"
             midiLabel="Wet / Dry Mix"
@@ -654,6 +708,23 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             size="sm"
             onChange={onWetDryMixChange}
             onGestureStart={() => onBeginGesture('Wet / Dry Mix')}
+            onGestureEnd={onEndGesture}
+          />
+          <RotaryKnob
+            midiId="global.modDepth"
+            midiLabel="Global Mod Depth"
+            label="Mod Depth"
+            value={clamp(modDepthMultiplier / 2, 0, 1)}
+            defaultValue={0.5}
+            displayValue={`${Math.round(modDepthMultiplier * 100)}%`}
+            size="sm"
+            onChange={(nextNorm) => {
+              const rawMult = clamp(nextNorm, 0, 1) * 2;
+              const snapped =
+                Math.abs(rawMult - 1.0) < 0.025 ? 1.0 : Number(rawMult.toFixed(2));
+              onModDepthMultiplierChange(snapped);
+            }}
+            onGestureStart={() => onBeginGesture('Global Mod Depth Multiplier')}
             onGestureEnd={onEndGesture}
           />
           <RotaryKnob

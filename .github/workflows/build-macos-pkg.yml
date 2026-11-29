@@ -23,7 +23,7 @@ env:
 jobs:
   build-macos-pkg:
     name: Build Universal AU & VST3 macOS .pkg
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository

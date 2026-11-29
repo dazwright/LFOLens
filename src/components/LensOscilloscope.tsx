@@ -683,7 +683,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
         ctx.fillText(rightLabel, PAD_X + plotW - rightW - 2, PAD_Y - 7);
 
         if (!meta.active) {
-          const idleMsg = 'OUTPUT IDLE · PRESS AUDITION FOR LIVE STEREO WAVEFORM';
+          const idleMsg = 'OUTPUT IDLE · AWAITING STEREO AUDIO SIGNAL';
           ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
           const tw = ctx.measureText(idleMsg).width;
           ctx.fillStyle = 'rgba(142, 178, 162, 0.65)';

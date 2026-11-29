@@ -3,12 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cable, Play, Power, Radar, Radio, Redo2, Square, Undo2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Cable, Radio, X } from 'lucide-react';
 import type {
   CrossModRouting,
   DragModState,
-  FactoryPreset,
   FilterMode,
   InternalFunctionType,
   LfoSlot,
@@ -31,14 +30,13 @@ import {
   useMidiActivity,
   useMidiLearn,
 } from './context/MidiLearnContext';
-import { cloneControlPoints, normToFreeRateHz, normToSyncDivision } from './utils/lfo';
+import { normToFreeRateHz, normToSyncDivision } from './utils/lfo';
 import { clamp } from './utils/math';
 import { MidiLearnBar } from './components/MidiLearnBar';
 import { LfoWorkspace } from './components/LfoWorkspace';
 import { ChannelStripRack } from './components/ChannelStripRack';
 import { PluginScannerModal } from './components/PluginScannerModal';
 import { DragCableOverlay } from './components/DragCableOverlay';
-import { TopBarMacroDial } from './components/TopBarMacroDial';
 
 const MidiLearnHeaderButton: React.FC = () => {
   const midi = useMidiLearn();
@@ -187,7 +185,6 @@ export default function App() {
     wetDryMix,
     modDepthMultiplier,
     lfoLensBypassed,
-    activePresetId,
   } = snapshot;
 
   const plugins: PluginUnit[] = useMemo(() => {
@@ -199,9 +196,6 @@ export default function App() {
   }, [pluginStates]);
 
   const [selectedLfoId, setSelectedLfoId] = useState<number>(1);
-  const tapTimesRef = useRef<number[]>([]);
-
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [learnLfoId, setLearnLfoId] = useState<number | null>(null);
   const [dragState, setDragState] = useState<DragModState | null>(null);
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
@@ -296,102 +290,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
-
-  const handleSetBpm = useCallback(
-    (nextOrUpdater: number | ((prevBpm: number) => number)) => {
-      commit(
-        'DAW Tempo',
-        (prev) => {
-          const raw =
-            typeof nextOrUpdater === 'function' ? nextOrUpdater(prev.bpm) : nextOrUpdater;
-          const clamped = Math.max(40, Math.min(240, Math.round(raw)));
-          return clamped === prev.bpm ? prev : { ...prev, bpm: clamped };
-        },
-        'global:bpm'
-      );
-    },
-    [commit]
-  );
-
-  const handleTapTempo = () => {
-    const now = performance.now();
-    const recent = tapTimesRef.current.filter((t) => now - t < 2200);
-    recent.push(now);
-    tapTimesRef.current = recent.slice(-5);
-    if (recent.length >= 2) {
-      let sum = 0;
-      for (let i = 1; i < recent.length; i++) {
-        sum += recent[i] - recent[i - 1];
-      }
-      const avgMs = sum / (recent.length - 1);
-      const nextBpm = Math.round(Math.max(40, Math.min(240, 60000 / avgMs)));
-      handleSetBpm(nextBpm);
-    }
-  };
-
-  const applyPreset = useCallback(
-    (preset: FactoryPreset) => {
-      commit(`Load Preset: ${preset.name}`, (prev) => ({
-        ...prev,
-        activePresetId: preset.id,
-        crossMod: { ...prev.crossMod, enabled: false },
-        bpm: preset.bpm,
-        filterMode: preset.filterMode,
-        pattern: preset.pattern,
-        params: {
-          ...createDefaultParams(),
-          ...prev.params,
-          ...preset.params,
-        },
-        lfos: prev.lfos.map((slot) => {
-          const override = preset.lfos.find((o) => o.id === slot.id);
-          if (!override) return slot;
-          const nextTarget =
-            override.targetParamId !== undefined ? override.targetParamId : slot.targetParamId;
-          const nextFn =
-            override.internalFunction !== undefined
-              ? override.internalFunction
-              : inferInternalFunctionFromParam(nextTarget);
-          return {
-            ...slot,
-            ...override,
-            internalFunction: nextFn,
-            warpNodes: override.warpNodes ? cloneControlPoints(override.warpNodes) : [],
-            morph: override.morph !== undefined ? override.morph : 0,
-            quantize: override.quantize !== undefined ? override.quantize : false,
-            quantizeSteps: override.quantizeSteps !== undefined ? override.quantizeSteps : 8,
-            humanize: override.humanize !== undefined ? override.humanize : false,
-            phaseLock:
-              override.phaseLock !== undefined
-                ? override.phaseLock
-                : override.syncMode !== undefined
-                  ? override.syncMode
-                  : slot.phaseLock,
-            crossfadeSourceId:
-              override.crossfadeSourceId !== undefined ? override.crossfadeSourceId : null,
-            crossfadeAmount:
-              override.crossfadeAmount !== undefined ? override.crossfadeAmount : 0,
-            stepSeqEnabled:
-              override.stepSeqEnabled !== undefined ? override.stepSeqEnabled : false,
-            stepSeqLength:
-              override.stepSeqLength !== undefined ? override.stepSeqLength : slot.stepSeqLength,
-            stepSeqSteps: override.stepSeqSteps
-              ? override.stepSeqSteps.map((s) => ({ ...s }))
-              : slot.stepSeqSteps,
-            frozen: override.frozen !== undefined ? override.frozen : false,
-            randomSeed: undefined,
-          };
-        }),
-      }));
-      showNotice(`Loaded preset: ${preset.name}`);
-    },
-    [commit, showNotice]
-  );
-
-  const handleTogglePlay = async () => {
-    const playing = await audioEngine.togglePlay();
-    setIsPlaying(playing);
-  };
 
   const handleParamChange = useCallback(
     (id: string, value: number) => {
@@ -576,13 +474,6 @@ export default function App() {
     },
     [commit]
   );
-
-  const handleToggleLfoLensBypass = useCallback(() => {
-    commit(
-      lfoLensBypassed ? 'Engage LFO Lens' : 'Bypass LFO Lens',
-      (prev) => ({ ...prev, lfoLensBypassed: !prev.lfoLensBypassed })
-    );
-  }, [commit, lfoLensBypassed]);
 
   // Global MIDI CC Dispatcher: routes physical MIDI CC 0..1 values to any knob/dial on LFO Lens
   const handleApplyMidiControlValue = useCallback(
@@ -864,169 +755,9 @@ export default function App() {
                 </span>
               </div>
 
-              {/* Center Host Calibration: Preset, Undo/Redo, Mod Depth, DAW Tempo Sync Clock, Scan Strip */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#1c212a]">
-                  <span className="steel-engraved hidden sm:inline tracking-wider text-[10px]">
-                    PRESET
-                  </span>
-                  <select
-                    aria-label="Select Factory Preset"
-                    value={activePresetId}
-                    onChange={(e) => {
-                      const preset = FACTORY_PRESETS.find((p) => p.id === e.target.value);
-                      if (preset) applyPreset(preset);
-                    }}
-                    className="steel-cutout rounded-[3px] border border-[#12161d]/70 bg-[#15171c] px-2.5 py-1.5 font-sans text-xs font-medium text-[#e8ebf0] outline-none focus:ring-2 focus:ring-amber-500/70"
-                  >
-                    {FACTORY_PRESETS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {/* Undo / Redo Hardware Rocker Pair */}
-                <div
-                  className="steel-cutout flex items-center rounded-[3px] border border-[#12161d]/70 bg-[#15171c] text-[#e8ebf0]"
-                  role="group"
-                  aria-label="Undo and Redo History"
-                >
-                  <button
-                    type="button"
-                    onClick={undo}
-                    disabled={!canUndo}
-                    aria-label={nextUndoLabel ? `Undo: ${nextUndoLabel}` : 'Undo'}
-                    title={
-                      nextUndoLabel
-                        ? `Undo: ${nextUndoLabel} (⌘Z / Ctrl+Z)`
-                        : 'Nothing to undo (⌘Z / Ctrl+Z)'
-                    }
-                    className="flex items-center gap-1 border-r border-white/10 px-2 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" />
-                    <span className="hidden md:inline">UNDO</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={redo}
-                    disabled={!canRedo}
-                    aria-label={nextRedoLabel ? `Redo: ${nextRedoLabel}` : 'Redo'}
-                    title={
-                      nextRedoLabel
-                        ? `Redo: ${nextRedoLabel} (⇧⌘Z / Ctrl+Y)`
-                        : 'Nothing to redo (⇧⌘Z / Ctrl+Y)'
-                    }
-                    className="flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-                  >
-                    <Redo2 className="h-3.5 w-3.5" />
-                    <span className="hidden md:inline">REDO</span>
-                  </button>
-                </div>
-
-                {/* Global Modulation Depth Multiplier Performance Dial */}
-                <TopBarMacroDial
-                  value={modDepthMultiplier}
-                  defaultValue={1.0}
-                  onChange={handleModDepthMultiplierChange}
-                  onGestureStart={() => beginGesture('Global Mod Depth Multiplier')}
-                  onGestureEnd={endGesture}
-                />
-
-                {/* Host DAW Tempo Clock */}
-                <div className="steel-cutout flex items-center rounded-[3px] border border-[#12161d]/70 bg-[#15171c] text-[#e8ebf0]">
-                  <span className="border-r border-white/10 px-2 py-1 font-mono text-[10px] font-semibold tracking-wider text-amber-400 whitespace-nowrap">
-                    DAW
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Decrease DAW Tempo"
-                    onClick={() => handleSetBpm((b) => Math.max(40, b - 1))}
-                    className="px-2 py-1 font-mono text-xs text-[#9ca3af] hover:text-white"
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    aria-label="Host DAW Tempo BPM"
-                    min={40}
-                    max={240}
-                    value={bpm}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isNaN(v)) handleSetBpm(v);
-                    }}
-                    className="w-12 bg-transparent text-center font-mono text-xs font-semibold tabular-nums text-[#f3f5f8] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                  />
-                  <span className="pr-1 font-mono text-[10px] text-[#8d95a3]">BPM</span>
-                  <button
-                    type="button"
-                    aria-label="Increase DAW Tempo"
-                    onClick={() => handleSetBpm((b) => Math.min(240, b + 1))}
-                    className="px-2 py-1 font-mono text-xs text-[#9ca3af] hover:text-white"
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleTapTempo}
-                    title="Tap to set Host DAW Tempo"
-                    className="border-l border-white/10 px-2 py-1 font-mono text-[10px] font-semibold text-[#cfd5de] hover:bg-white/10 hover:text-white"
-                  >
-                    TAP
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="steel-cutout flex items-center gap-1.5 rounded-[3px] border border-[#12161d]/70 bg-[#181b21] px-3 py-1.5 text-xs font-semibold tracking-wide text-[#e8ebf0] transition-colors hover:bg-[#242832] whitespace-nowrap"
-                >
-                  <Radar className="h-3.5 w-3.5 text-amber-400" />
-                  <span>Scan Strip</span>
-                </button>
-
+              {/* Top-Right MIDI Learn & MIDI IN Activity Lamp */}
+              <div className="flex items-center shrink-0">
                 <MidiLearnHeaderButton />
-              </div>
-
-              {/* Right Transport & Bypass */}
-              <div className="flex items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleToggleLfoLensBypass}
-                  title={lfoLensBypassed ? 'Engage LFO Lens' : 'Bypass LFO Lens'}
-                  className={`steel-cutout flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                    lfoLensBypassed
-                      ? 'border-[#12161d]/70 bg-[#4b515d] text-[#e5e8ee]'
-                      : 'border-[#12161d]/70 bg-[#15171c] text-[#d8dce3] hover:bg-[#232730]'
-                  }`}
-                >
-                  <Power className="h-3.5 w-3.5" />
-                  <span>{lfoLensBypassed ? 'BYPASSED' : 'ACTIVE'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  className={`steel-cutout flex items-center gap-1.5 rounded-[3px] border px-3.5 py-1.5 text-xs font-bold tracking-wider transition-colors whitespace-nowrap ${
-                    isPlaying
-                      ? 'border-[#8f2d1b] bg-[#b53a24] text-white hover:bg-[#c8432b]'
-                      : 'border-[#121418] bg-[#14161b] text-[#f4f6f9] hover:bg-[#232730]'
-                  }`}
-                >
-                  {isPlaying ? (
-                    <>
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                      <span>STOP AUDIO</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5 fill-current text-amber-400" />
-                      <span>AUDITION</span>
-                    </>
-                  )}
-                </button>
               </div>
             </header>
 
@@ -1089,6 +820,13 @@ export default function App() {
                 onFilterModeChange={handleFilterModeChange}
                 onMasterVolumeChange={handleMasterVolumeChange}
                 onWetDryMixChange={handleWetDryMixChange}
+                onModDepthMultiplierChange={handleModDepthMultiplierChange}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                nextUndoLabel={nextUndoLabel}
+                nextRedoLabel={nextRedoLabel}
+                onUndo={undo}
+                onRedo={redo}
                 onLearnCapture={handleLearnCapture}
                 onClearModulation={handleClearModulation}
                 onBeginGesture={beginGesture}
