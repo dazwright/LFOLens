@@ -1,0 +1,6 @@
+{
+  "name": "LFO Lens",
+  "description": "Vintage 1970s hi-fi VST/AU modulation plugin with six independent multi-wave LFOs, drag-and-drop parameter routing, channel strip scanning, and built-in analog Filter, Gate, and Pan modules.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

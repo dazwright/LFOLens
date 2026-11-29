@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Barlow", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #0b0c0e;
+    color: #e6e8ec;
+    overflow-x: hidden;
+  }
+}
+
+/* 1970s Anodized Matte Black Aluminum Chassis */
+.chassis-matte-black {
+  background-color: #141518;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.014) 0px,
+      rgba(255, 255, 255, 0.014) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #1b1d21 0%, #131417 52%, #0f1013 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+    0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+/* Machined Brushed Silver Aluminum Faceplate Trim */
+.brushed-silver {
+  background-color: #c8cdd5;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.12) 0px,
+      rgba(255, 255, 255, 0.12) 1px,
+      rgba(0, 0, 0, 0.04) 1px,
+      rgba(0, 0, 0, 0.04) 2px
+    ),
+    linear-gradient(180deg, #e2e5ea 0%, #c1c6cf 48%, #a7adb8 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 -1px 0 rgba(40, 44, 52, 0.45);
+}
+
+/* Subtle Recessed Dark Aluminum Well */
+.recessed-panel {
+  background: linear-gradient(180deg, #0d0e11 0%, #121418 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.75),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* Turned Aluminum Knurled Knob Cap */
+.knob-metal-cap {
+  background:
+    conic-gradient(
+      from 25deg,
+      #d7dce3 0deg,
+      #9ca2ac 55deg,
+      #eef1f5 115deg,
+      #7c828d 185deg,
+      #cfd5dd 245deg,
+      #8e949f 305deg,
+      #d7dce3 360deg
+    );
+  box-shadow:
+    0 5px 12px rgba(0, 0, 0, 0.85),
+    0 2px 3px rgba(0, 0, 0, 0.7),
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Inner Skirt for 70s Two-Tone Pioneer/Sansui Knob */
+.knob-skirt {
+  background: radial-gradient(circle at 32% 28%, #343840 0%, #16181c 70%, #0b0c0e 100%);
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Smoked Walnut Side Cheeks (Classic 1970s Hi-Fi End Panels) */
+.walnut-cheek {
+  background-color: #2b1a10;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.25) 0px,
+      rgba(95, 52, 26, 0.18) 2px,
+      rgba(0, 0, 0, 0.12) 4px,
+      rgba(130, 74, 38, 0.12) 7px
+    ),
+    linear-gradient(180deg, #432818 0%, #2a180d 50%, #1b0f08 100%);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 210, 170, 0.12),
+    inset -1px 0 0 rgba(0, 0, 0, 0.65);
+}
+
+/* Warm 1970s Tungsten Backlit VU Window */
+.vu-glass {
+  background: radial-gradient(
+    ellipse at 50% 90%,
+    #f6c978 0%,
+    #dba148 45%,
+    #966625 88%,
+    #452d10 100%
+  );
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.72),
+    inset 0 0 18px rgba(255, 185, 65, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* CRT Optical Lens Glass */
+.lens-crt-glass {
+  background: radial-gradient(ellipse at 50% 45%, #121c18 0%, #090f0d 72%, #050807 100%);
+  box-shadow:
+    inset 0 4px 18px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px rgba(180, 210, 195, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Silver Rack Screw */
+.rack-screw {
+  background: radial-gradient(circle at 35% 30%, #e5e8ee 0%, #989fa9 55%, #565c66 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+/* Metallic Toggle Switch Lever */
+.metal-lever {
+  background: linear-gradient(90deg, #8b919c 0%, #eef1f5 42%, #b5bbc5 72%, #6e747e 100%);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.75);
+}
+
+/* Scrollbar Refinement */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0e1013;
+}
+::-webkit-scrollbar-thumb {
+  background: #30343c;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #4b515d;
+}
