@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: recursive
 
@@ -45,14 +45,18 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "value=$ver"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 24
 
       - name: Build LFO Lens Web UI bundle
+        shell: pwsh
         run: |
-          npm ci
+          if (Test-Path "package-lock.json") {
+            npm ci
+          } else {
+            npm install
+          }
           npm run build
 
       - name: Configure CMake (Windows x64 — Visual Studio 2022)
@@ -202,7 +206,7 @@ jobs:
           Remove-Item $certPath -Force
 
       - name: Upload Windows Installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LFO-Lens-Windows-Setup-${{ steps.version.outputs.value }}
           path: ${{ env.ARTIFACTS_OUT }}/LFO_Lens_Windows_Setup_${{ steps.version.outputs.value }}.exe
