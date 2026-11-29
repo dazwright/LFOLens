@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Plus, Radar, RefreshCw, X } from 'lucide-react';
 import type { LfoSlot, PluginUnit } from '../types/plugin';
 
@@ -24,8 +24,17 @@ export const PluginScannerModal: React.FC<PluginScannerModalProps> = ({
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(100);
   const [filterQuery, setFilterQuery] = useState('');
+  const scanTimersRef = useRef<number[]>([]);
 
-  const runScan = () => {
+  const clearScanTimers = useCallback(() => {
+    for (const id of scanTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    scanTimersRef.current = [];
+  }, []);
+
+  const runScan = useCallback(() => {
+    clearScanTimers();
     setScanning(true);
     setScanProgress(12);
     const t1 = window.setTimeout(() => setScanProgress(48), 160);
@@ -33,18 +42,19 @@ export const PluginScannerModal: React.FC<PluginScannerModalProps> = ({
     const t3 = window.setTimeout(() => {
       setScanProgress(100);
       setScanning(false);
+      scanTimersRef.current = [];
     }, 540);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.clearTimeout(t3);
-    };
-  };
+    scanTimersRef.current = [t1, t2, t3];
+  }, [clearScanTimers]);
 
   useEffect(() => {
-    if (!open) return;
-    return runScan();
-  }, [open]);
+    if (!open) {
+      clearScanTimers();
+      return;
+    }
+    runScan();
+    return clearScanTimers;
+  }, [open, runScan, clearScanTimers]);
 
   if (!open) return null;
 

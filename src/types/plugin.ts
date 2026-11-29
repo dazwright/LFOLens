@@ -39,6 +39,18 @@ export interface ControlPoint {
   y: number; // -1..1
 }
 
+export interface SavedWaveShape {
+  waveform: WaveformType;
+  customNodes: ControlPoint[];
+  warpNodes: ControlPoint[];
+}
+
+export interface LfoSeqStep {
+  waveform: WaveformType;
+  duration: number; // Relative rhythmic duration weight: 0.5 | 1 | 2 | 4
+  morph: number; // 0..1 smooth morph transition into the next step's waveform
+}
+
 export interface LfoSlot {
   id: number; // 1..6
   label: string;
@@ -60,9 +72,43 @@ export interface LfoSlot {
   internalFunction: InternalFunctionType;
   // Modulation Target ID (internal or external strip parameter)
   targetParamId: string | null;
-  // Deliberate adjustable pointer nodes for Custom mode
+  // Deliberate adjustable pointer nodes for Custom mode (Shape A)
   customNodes: ControlPoint[];
+  // Non-destructive sculpt pointers layered over standard waveforms (Shape A)
+  warpNodes: ControlPoint[];
+  // Saved secondary waveform shape (Shape B) & 0..1 crossfade morph amount
+  morphTarget: SavedWaveShape;
+  morph: number; // 0 = 100% Shape A, 1 = 100% Shape B
+  // Discrete stepped sample-and-hold quantization for LFO shapes
+  quantize: boolean;
+  quantizeSteps: number; // 4 | 8 | 12 | 16 steps per cycle
+  // Analog humanize jitter on rate & depth
+  humanize: boolean;
+  // Lock LFO phase strictly to global DAW transport position for repeatable playback starts
+  phaseLock: boolean;
+  // Crossfade blending with a secondary LFO channel (1..6, excluding self)
+  crossfadeSourceId: number | null;
+  crossfadeAmount: number; // 0 = 100% primary LFO, 1 = 100% secondary LFO
+  // Step Sequencer mode: chain up to 16 distinct waveform shapes into a loopable rhythmic sequence
+  stepSeqEnabled: boolean;
+  stepSeqLength: number; // 2..16 active steps
+  stepSeqSteps: LfoSeqStep[]; // 16 step slots
+  // Freeze mode: locks instantaneous wave output & holds modulation state until manually released
+  frozen: boolean;
+  // Last seed used by Randomise LFO shape generator
+  randomSeed?: number;
   accentHex: string;
+}
+
+export type CrossModTarget = 'rate' | 'depth' | 'both';
+
+export interface CrossModRouting {
+  enabled: boolean;
+  sourceLfoId: number; // 1..6 (default 1 = LFO 01)
+  targetLfoId: number; // 1..6 (default 2 = LFO 02)
+  targetParam: CrossModTarget; // 'rate' | 'depth' | 'both'
+  rateAmount: number; // -1..1 bipolar exponential FM depth
+  depthAmount: number; // -1..1 bipolar AM depth
 }
 
 export type PluginCategory = 'builtin' | 'instrument' | 'effect';
@@ -117,7 +163,12 @@ export interface DragModState {
 export interface LiveTelemetry {
   lfoOutputs: Record<number, number>; // -1..1 (after ADS envelope)
   lfoPhases: Record<number, number>; // 0..1
+  lfoCycles: Record<number, number>; // integer cycle counter per LFO
   lfoEnvLevels: Record<number, number>; // 0..1
+  lfoHumanizeDepthFactor: Record<number, number>; // ~0.89..1.11 when humanize active
+  lfoHumanizeRateFactor: Record<number, number>; // ~0.93..1.07 when humanize active
+  lfoCrossModRateFactor: Record<number, number>; // 0.125..8.0 instantaneous FM rate multiplier
+  lfoCrossModDepthFactor: Record<number, number>; // 0..2.0 instantaneous AM depth multiplier
   effectiveParams: Record<string, number>; // 0..1
   vuLeft: number;
   vuRight: number;

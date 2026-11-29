@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronDown, Power, Radar, X } from 'lucide-react';
 import type { LfoSlot, PlayPattern, PluginUnit } from '../types/plugin';
-import { RotaryKnob, type AssignedLfoBadge } from './RotaryKnob';
+import { CHORD_PROGRESSION } from '../engine/dspCurves';
+import { getLfoBadgesForParam } from '../utils/lfo';
+import { RotaryKnob } from './RotaryKnob';
 
 interface ChannelStripRackProps {
   plugins: PluginUnit[];
@@ -21,9 +23,11 @@ interface ChannelStripRackProps {
   onLearnCapture: (paramId: string) => void;
   onClearModulation: (lfoId: number) => void;
   onOpenScanner: () => void;
+  onBeginGesture: (label: string) => void;
+  onEndGesture: () => void;
 }
 
-const CHORD_BUTTONS = ['Cm9', 'Fm9', 'AbMaj7', 'G7alt'];
+
 
 export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
   plugins,
@@ -43,6 +47,8 @@ export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
   onLearnCapture,
   onClearModulation,
   onOpenScanner,
+  onBeginGesture,
+  onEndGesture,
 }) => {
   const instrumentUnits = plugins
     .filter((p) => p.category === 'instrument')
@@ -71,11 +77,6 @@ export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
   }, [activeLfo.id, activeLfo.enabled, activeLfo.targetParamId]);
 
   const selectedUnit = selectableUnits.find((p) => p.id === selectedUnitId) ?? null;
-
-  const getBadges = (paramId: string): AssignedLfoBadge[] =>
-    lfos
-      .filter((l) => l.targetParamId === paramId)
-      .map((l) => ({ lfoId: l.id, accentHex: l.accentHex, enabled: l.enabled }));
 
   const formatOptionLabel = (unit: PluginUnit) => {
     const modCount = lfos.filter(
@@ -276,14 +277,14 @@ export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
-                {CHORD_BUTTONS.map((ch, idx) => (
+                {CHORD_PROGRESSION.map((ch, idx) => (
                   <button
-                    key={ch}
+                    key={ch.name}
                     type="button"
                     onPointerDown={() => onTriggerChord(idx)}
                     className="rounded-[2px] border border-[#3c424e] bg-[#191c22] px-2.5 py-1 font-mono text-[10px] text-[#cfd5de] transition-colors hover:border-[#aeb6c2] hover:bg-[#272b34] active:bg-[#d2d7df] active:text-[#111317]"
                   >
-                    {ch}
+                    {ch.name}
                   </button>
                 ))}
               </div>
@@ -298,6 +299,7 @@ export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
                 <RotaryKnob
                   key={meta.id}
                   paramId={meta.id}
+                  midiLabel={`${meta.pluginName}: ${meta.name}`}
                   label={meta.name}
                   value={val}
                   defaultValue={meta.defaultValue}
@@ -305,11 +307,13 @@ export const ChannelStripRack: React.FC<ChannelStripRackProps> = ({
                   size="md"
                   bipolar={meta.id === 'synth.vibrato' || meta.id === 'preamp.tilt'}
                   disabled={selectedUnit.bypassed}
-                  assignedLfos={getBadges(meta.id)}
+                  assignedLfos={getLfoBadgesForParam(lfos, meta.id)}
                   isDropCandidate={isDraggingMod}
                   isDropHovered={hoveredParamId === meta.id}
                   learnActive={learnActive}
                   onChange={(v) => onParamChange(meta.id, v)}
+                  onGestureStart={() => onBeginGesture(`${meta.pluginName}: ${meta.name}`)}
+                  onGestureEnd={onEndGesture}
                   onLearnCapture={onLearnCapture}
                   onClearModulation={onClearModulation}
                 />

@@ -1,5 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { audioEngine } from '../engine/AudioEngine';
+import { useMidiLearn } from '../context/MidiLearnContext';
+import {
+  describeArc,
+  KNOB_MAX_ANGLE,
+  KNOB_MIN_ANGLE,
+  polarToCartesian,
+} from '../utils/svgArc';
+import { useKnobInteraction } from '../hooks/useKnobInteraction';
 
 export interface AssignedLfoBadge {
   lfoId: number;
@@ -9,6 +17,8 @@ export interface AssignedLfoBadge {
 
 interface RotaryKnobProps {
   paramId?: string; // If provided, knob acts as a live modulation target
+  midiId?: string; // Optional explicit MIDI CC mappable ID (defaults to paramId)
+  midiLabel?: string; // Human-readable label shown in MIDI Learn bar & mapping table
   label: string;
   value: number; // normalized 0..1
   defaultValue?: number;
@@ -16,6 +26,8 @@ interface RotaryKnobProps {
   size?: 'sm' | 'md' | 'lg';
   bipolar?: boolean;
   onChange: (nextVal: number) => void;
+  onGestureStart?: () => void;
+  onGestureEnd?: () => void;
   // Modulation & Learn interactions
   assignedLfos?: AssignedLfoBadge[];
   isDropCandidate?: boolean;
@@ -26,27 +38,12 @@ interface RotaryKnobProps {
   disabled?: boolean;
 }
 
-const MIN_ANGLE = -135;
-const MAX_ANGLE = 135;
 
-function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
-  const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return {
-    x: cx + r * Math.cos(rad),
-    y: cy + r * Math.sin(rad),
-  };
-}
-
-function describeArc(cx: number, cy: number, r: number, startAngle: number, endAngle: number) {
-  if (Math.abs(endAngle - startAngle) < 0.5) return '';
-  const start = polarToCartesian(cx, cy, r, Math.min(startAngle, endAngle));
-  const end = polarToCartesian(cx, cy, r, Math.max(startAngle, endAngle));
-  const largeArc = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
 
 export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   paramId,
+  midiId,
+  midiLabel,
   label,
   value,
   defaultValue = 0.5,
@@ -54,6 +51,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   size = 'md',
   bipolar = false,
   onChange,
+  onGestureStart,
+  onGestureEnd,
   assignedLfos = [],
   isDropCandidate = false,
   isDropHovered = false,
@@ -62,9 +61,15 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   onClearModulation,
   disabled = false,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
-  const startYRef = useRef(0);
-  const startValRef = useRef(value);
+  const midi = useMidiLearn();
+  const resolvedMidiId = midiId ?? paramId;
+  const resolvedMidiLabel = midiLabel ?? label;
+  const isMidiLearnActive = Boolean(midi?.midiLearnActive && resolvedMidiId);
+  const isMidiArmed = Boolean(
+    isMidiLearnActive && midi?.armedControl?.controlId === resolvedMidiId
+  );
+  const midiMapping = resolvedMidiId ? midi?.mappings[resolvedMidiId] : undefined;
+
   const modArcRef = useRef<SVGPathElement | null>(null);
   const modDotRef = useRef<SVGCircleElement | null>(null);
 
@@ -76,7 +81,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const tickR1 = dims / 2 - 1;
   const tickR2 = dims / 2 - 5;
 
-  const baseAngle = MIN_ANGLE + value * (MAX_ANGLE - MIN_ANGLE);
+  const baseAngle = KNOB_MIN_ANGLE + value * (KNOB_MAX_ANGLE - KNOB_MIN_ANGLE);
   const activeAssigned = assignedLfos.filter((a) => a.enabled);
   const primaryAccent = activeAssigned[0]?.accentHex ?? assignedLfos[0]?.accentHex ?? '#F2A93B';
 
@@ -91,7 +96,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     return audioEngine.subscribe(() => {
       const eff = audioEngine.telemetry.effectiveParams[paramId];
       if (eff === undefined) return;
-      const effAngle = MIN_ANGLE + eff * (MAX_ANGLE - MIN_ANGLE);
+      const effAngle = KNOB_MIN_ANGLE + eff * (KNOB_MAX_ANGLE - KNOB_MIN_ANGLE);
 
       if (modArcRef.current) {
         modArcRef.current.setAttribute('d', describeArc(cx, cy, ringR, baseAngle, effAngle));
@@ -105,80 +110,48 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     });
   }, [paramId, activeAssigned.length, baseAngle, cx, cy, ringR]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (learnActive && paramId && onLearnCapture) {
-      onLearnCapture(paramId);
-      return;
-    }
-
-    setIsDragging(true);
-    startYRef.current = e.clientY;
-    startValRef.current = value;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
-    const sensitivity = e.shiftKey ? 420 : 155;
-    const delta = (startYRef.current - e.clientY) / sensitivity;
-    const next = Math.max(0, Math.min(1, startValRef.current + delta));
-    onChange(next);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
-    setIsDragging(false);
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    e.preventDefault();
-    const step = e.shiftKey ? 0.005 : 0.025;
-    const next = Math.max(0, Math.min(1, value + (e.deltaY < 0 ? step : -step)));
-    onChange(next);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    const step = e.shiftKey ? 0.01 : 0.04;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      onChange(Math.min(1, value + step));
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      onChange(Math.max(0, value - step));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      onChange(defaultValue);
-    }
-  };
-
-  const handleDoubleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (disabled) return;
-    onChange(defaultValue);
-  };
-
-  // Generate 11 crisp silkscreen tick marks around the potentiometer
-  const ticks = Array.from({ length: 11 }, (_, i) => {
-    const deg = MIN_ANGLE + (i / 10) * (MAX_ANGLE - MIN_ANGLE);
-    const p1 = polarToCartesian(cx, cy, tickR1, deg);
-    const p2 = polarToCartesian(cx, cy, tickR2, deg);
-    const isMajor = i === 0 || i === 5 || i === 10;
-    return { p1, p2, isMajor, key: i };
+  const { isDragging, handlers } = useKnobInteraction({
+    normValue: value,
+    defaultNorm: defaultValue,
+    disabled,
+    onChangeNorm: onChange,
+    onGestureStart,
+    onGestureEnd,
+    onPointerDownOverride: (e) => {
+      if (isMidiLearnActive && resolvedMidiId && midi) {
+        e.preventDefault();
+        e.stopPropagation();
+        midi.armControl(resolvedMidiId, resolvedMidiLabel);
+        return true;
+      }
+      if (!disabled && learnActive && paramId && onLearnCapture) {
+        e.preventDefault();
+        e.stopPropagation();
+        onLearnCapture(paramId);
+        return true;
+      }
+      return false;
+    },
   });
 
-  const baseTrackPath = describeArc(cx, cy, ringR, MIN_ANGLE, MAX_ANGLE);
+  // Memoize static silkscreen ticks and recessed base track per knob size
+  const { ticks, baseTrackPath } = useMemo(() => {
+    const generatedTicks = Array.from({ length: 11 }, (_, i) => {
+      const deg = KNOB_MIN_ANGLE + (i / 10) * (KNOB_MAX_ANGLE - KNOB_MIN_ANGLE);
+      const p1 = polarToCartesian(cx, cy, tickR1, deg);
+      const p2 = polarToCartesian(cx, cy, tickR2, deg);
+      const isMajor = i === 0 || i === 5 || i === 10;
+      return { p1, p2, isMajor, key: i };
+    });
+    return {
+      ticks: generatedTicks,
+      baseTrackPath: describeArc(cx, cy, ringR, KNOB_MIN_ANGLE, KNOB_MAX_ANGLE),
+    };
+  }, [cx, cy, ringR, tickR1, tickR2]);
+
   const valueArcPath = bipolar
     ? describeArc(cx, cy, ringR, 0, baseAngle)
-    : describeArc(cx, cy, ringR, MIN_ANGLE, baseAngle);
+    : describeArc(cx, cy, ringR, KNOB_MIN_ANGLE, baseAngle);
 
   return (
     <div
@@ -195,21 +168,20 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(value * 100)}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
-        onKeyDown={handleKeyDown}
-        onDoubleClick={handleDoubleClick}
+        {...handlers}
         style={{ width: dims, height: dims }}
         className={`relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-amber-400/80 transition-transform duration-150 ${
-          learnActive && paramId
-            ? 'cursor-crosshair ring-2 ring-amber-400/90 bg-amber-500/10'
-            : isDropHovered
-              ? 'cursor-copy scale-105 ring-2 ring-[#e5e8ee] bg-white/10'
-              : isDropCandidate
-                ? 'ring-1 ring-[#c4cbd4]/45 bg-white/[0.03]'
-                : 'cursor-ns-resize'
+          isMidiArmed
+            ? 'cursor-crosshair ring-2 ring-[#5ec9e6] bg-[#5ec9e6]/15 scale-105'
+            : isMidiLearnActive
+              ? 'cursor-crosshair ring-1 ring-[#5ec9e6]/60 bg-[#5ec9e6]/[0.06] hover:ring-2 hover:ring-[#7cd8f0]'
+              : learnActive && paramId
+                ? 'cursor-crosshair ring-2 ring-amber-400/90 bg-amber-500/10'
+                : isDropHovered
+                  ? 'cursor-copy scale-105 ring-2 ring-[#e5e8ee] bg-white/10'
+                  : isDropCandidate
+                    ? 'ring-1 ring-[#c4cbd4]/45 bg-white/[0.03]'
+                    : 'cursor-ns-resize'
         }`}
       >
         <svg
@@ -284,7 +256,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
               height: knobPx,
               transform: `rotate(${baseAngle}deg)`,
             }}
-            className="knob-metal-cap relative rounded-full border border-white/30 transition-shadow"
+            className={`knob-metal-cap relative rounded-full border border-white/30 ${
+              isDragging ? 'transition-shadow' : 'knob-cap-glide'
+            }`}
           >
             {/* Inner subtle machined chamfer ring */}
             <div className="absolute inset-[3px] rounded-full border border-black/15" />
@@ -295,6 +269,41 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             />
           </div>
         </div>
+
+        {/* Assigned MIDI CC tag (top-left of knob housing) */}
+        {(midiMapping || isMidiArmed) && (
+          <div className="absolute -left-1.5 -top-1 z-10">
+            {isMidiArmed ? (
+              <span className="flex h-4 items-center justify-center rounded-[2px] border border-[#7cd8f0] bg-[#0b1921] px-1 font-mono text-[8px] font-bold leading-none text-[#a3e6f7]">
+                CC?
+              </span>
+            ) : (
+              midiMapping && (
+                <button
+                  type="button"
+                  title={
+                    isMidiLearnActive
+                      ? `Linked to MIDI Ch ${midiMapping.channel} CC ${midiMapping.cc} — click to unlink`
+                      : `Linked to MIDI Ch ${midiMapping.channel} CC ${midiMapping.cc} (${midiMapping.deviceName})`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isMidiLearnActive && resolvedMidiId) {
+                      midi?.removeMapping(resolvedMidiId);
+                    }
+                  }}
+                  className={`flex h-4 items-center justify-center rounded-[2px] border border-[#5ec9e6]/75 bg-[#0a151c] px-1 font-mono text-[8px] font-semibold leading-none tabular-nums text-[#8de0f5] transition-opacity ${
+                    isMidiLearnActive
+                      ? 'opacity-100 hover:border-[#efb4a8] hover:text-[#efb4a8]'
+                      : 'opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  CC{midiMapping.cc}
+                </button>
+              )
+            )}
+          </div>
+        )}
 
         {/* Assigned LFO index tags (crisp miniature metal/silkscreen indicator at top-right) */}
         {assignedLfos.length > 0 && (

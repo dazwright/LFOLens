@@ -5,13 +5,28 @@ import type {
   ParamMeta,
   PluginUnit,
 } from '../types/plugin';
-import { DEFAULT_CUSTOM_NODES } from '../engine/waveforms';
+import {
+  createDefaultMorphTarget,
+  createDefaultSeqSteps,
+  DEFAULT_CUSTOM_NODES,
+} from '../engine/waveforms';
+import {
+  formatHzLabel,
+  normToChorusRateHz,
+  normToEchoDelaySec,
+  normToEchoToneHz,
+  normToFilterCutoffHz,
+  normToReverbToneHz,
+  normToSynthToneHz,
+} from '../engine/dspCurves';
 
 const fmtPercent = (n: number) => `${Math.round(n * 100)}%`;
-const fmtCutoff = (n: number) => {
-  const hz = 75 * Math.pow(210, n);
-  return hz >= 1000 ? `${(hz / 1000).toFixed(2)} kHz` : `${Math.round(hz)} Hz`;
-};
+const fmtCutoff = (n: number) => formatHzLabel(normToFilterCutoffHz(n));
+const fmtSynthTone = (n: number) => formatHzLabel(normToSynthToneHz(n));
+const fmtEchoTone = (n: number) => formatHzLabel(normToEchoToneHz(n));
+const fmtReverbTone = (n: number) => formatHzLabel(normToReverbToneHz(n));
+const fmtEchoTime = (n: number) => `${Math.round(normToEchoDelaySec(n) * 1000)} ms`;
+const fmtChorusRate = (n: number) => `${normToChorusRateHz(n).toFixed(2)} Hz`;
 const fmtPan = (n: number) => {
   const p = Math.round((n - 0.5) * 200);
   if (Math.abs(p) < 3) return 'Center';
@@ -19,8 +34,6 @@ const fmtPan = (n: number) => {
 };
 const fmtMs = (min: number, max: number) => (n: number) =>
   `${Math.round(min + n * (max - min))} ms`;
-const fmtHzRange = (min: number, max: number) => (n: number) =>
-  `${(min + n * (max - min)).toFixed(2)} Hz`;
 
 export const INTERNAL_FUNCTION_DEFAULT_PARAM: Record<
   Exclude<InternalFunctionType, 'none'>,
@@ -161,7 +174,7 @@ export const INITIAL_PLUGINS: PluginUnit[] = [
         shortName: 'Tone',
         defaultValue: 0.64,
         unit: 'Hz',
-        formatValue: fmtCutoff,
+        formatValue: fmtSynthTone,
       },
       {
         id: 'synth.detune',
@@ -227,7 +240,7 @@ export const INITIAL_PLUGINS: PluginUnit[] = [
         shortName: 'Time',
         defaultValue: 0.42,
         unit: 'ms',
-        formatValue: fmtMs(60, 740),
+        formatValue: fmtEchoTime,
       },
       {
         id: 'echo.feedback',
@@ -247,7 +260,7 @@ export const INITIAL_PLUGINS: PluginUnit[] = [
         shortName: 'Tone',
         defaultValue: 0.55,
         unit: 'Hz',
-        formatValue: fmtCutoff,
+        formatValue: fmtEchoTone,
       },
       {
         id: 'echo.mix',
@@ -280,7 +293,7 @@ export const INITIAL_PLUGINS: PluginUnit[] = [
         shortName: 'Ch. Rate',
         defaultValue: 0.25,
         unit: 'Hz',
-        formatValue: fmtHzRange(0.15, 4.5),
+        formatValue: fmtChorusRate,
       },
       {
         id: 'space.chorusDepth',
@@ -300,7 +313,7 @@ export const INITIAL_PLUGINS: PluginUnit[] = [
         shortName: 'Damp',
         defaultValue: 0.62,
         unit: 'Hz',
-        formatValue: fmtCutoff,
+        formatValue: fmtReverbTone,
       },
       {
         id: 'space.reverbMix',
@@ -369,6 +382,41 @@ INITIAL_PLUGINS.forEach((p) => {
   });
 });
 
+// Register per-LFO Morph & Channel Crossfade dials as automatable / cross-modulatable parameters
+for (let i = 1; i <= 6; i++) {
+  const pid = `lfo.${i}.morph`;
+  ALL_PARAMS_MAP[pid] = {
+    id: pid,
+    pluginId: 'lfo-lens-fx',
+    pluginName: `LFO 0${i}`,
+    name: 'Shape Morph',
+    shortName: `LFO${i} Morph`,
+    defaultValue: 0,
+    unit: '%',
+    formatValue: (n) => {
+      const pct = Math.round(n * 100);
+      if (pct <= 0) return '100% A';
+      if (pct >= 100) return '100% B';
+      return `${pct}% B`;
+    },
+  };
+
+  const xfadeId = `lfo.${i}.xfade`;
+  ALL_PARAMS_MAP[xfadeId] = {
+    id: xfadeId,
+    pluginId: 'lfo-lens-fx',
+    pluginName: `LFO 0${i}`,
+    name: 'Channel Crossfade',
+    shortName: `LFO${i} XFade`,
+    defaultValue: 0,
+    unit: '%',
+    formatValue: (n) => {
+      const pct = Math.round(n * 100);
+      return `${100 - pct}/${pct}`;
+    },
+  };
+}
+
 export function createDefaultParams(): Record<string, number> {
   const map: Record<string, number> = {};
   Object.values(ALL_PARAMS_MAP).forEach((p) => {
@@ -407,6 +455,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: 'synth.tone',
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(1),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: true,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(1),
+      frozen: false,
       accentHex: LFO_ACCENTS[1],
     },
     {
@@ -428,6 +489,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: 'echo.mix',
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(2),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: true,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(2),
+      frozen: false,
       accentHex: LFO_ACCENTS[2],
     },
     {
@@ -449,6 +523,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: null,
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(3),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: true,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(3),
+      frozen: false,
       accentHex: LFO_ACCENTS[3],
     },
     {
@@ -470,6 +557,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: null,
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(4),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: false,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(4),
+      frozen: false,
       accentHex: LFO_ACCENTS[4],
     },
     {
@@ -491,6 +591,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: null,
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(5),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: true,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(5),
+      frozen: false,
       accentHex: LFO_ACCENTS[5],
     },
     {
@@ -512,6 +625,19 @@ export function createInitialLfos(): LfoSlot[] {
       internalFunction: 'none',
       targetParamId: null,
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
+      warpNodes: [],
+      morphTarget: createDefaultMorphTarget(6),
+      morph: 0,
+      quantize: false,
+      quantizeSteps: 8,
+      humanize: false,
+      phaseLock: true,
+      crossfadeSourceId: null,
+      crossfadeAmount: 0,
+      stepSeqEnabled: false,
+      stepSeqLength: 8,
+      stepSeqSteps: createDefaultSeqSteps(6),
+      frozen: false,
       accentHex: LFO_ACCENTS[6],
     },
   ];
@@ -584,11 +710,11 @@ export const FACTORY_PRESETS: FactoryPreset[] = [
       'space.reverbMix': 0.44,
     },
     lfos: [
-      { id: 1, enabled: true, waveform: 'smoothRandom', syncMode: false, rateHz: 0.28, depth: 0.55, smooth: 0.5, attack: 0.3, decay: 0.5, sustain: 0.78, internalFunction: 'filter', targetParamId: 'lens.filter.cutoff', bipolar: true },
-      { id: 2, enabled: true, waveform: 'sine', syncMode: false, rateHz: 0.18, depth: 0.22, smooth: 0.6, attack: 0.1, decay: 0.3, sustain: 1.0, internalFunction: 'none', targetParamId: 'echo.time', bipolar: true },
-      { id: 3, enabled: true, waveform: 'triangle', syncMode: true, syncDivision: '1/2.', depth: 0.62, attack: 0.08, decay: 0.3, sustain: 0.95, internalFunction: 'pan', targetParamId: 'lens.pan.position', bipolar: true },
-      { id: 4, enabled: true, waveform: 'expRise', syncMode: true, syncDivision: '2/1', depth: 0.45, attack: 0.18, decay: 0.4, sustain: 0.8, internalFunction: 'none', targetParamId: 'echo.feedback', bipolar: true },
-      { id: 5, enabled: true, waveform: 'sine', syncMode: false, rateHz: 3.2, depth: 0.16, attack: 0.4, decay: 0.3, sustain: 0.7, internalFunction: 'none', targetParamId: 'synth.vibrato', bipolar: true },
+      { id: 1, enabled: true, waveform: 'smoothRandom', syncMode: false, rateHz: 0.28, depth: 0.55, smooth: 0.5, attack: 0.3, decay: 0.5, sustain: 0.78, internalFunction: 'filter', targetParamId: 'lens.filter.cutoff', bipolar: true, phaseLock: false },
+      { id: 2, enabled: true, waveform: 'sine', syncMode: false, rateHz: 0.18, depth: 0.22, smooth: 0.6, attack: 0.1, decay: 0.3, sustain: 1.0, internalFunction: 'none', targetParamId: 'echo.time', bipolar: true, phaseLock: false },
+      { id: 3, enabled: true, waveform: 'triangle', syncMode: true, syncDivision: '1/2.', depth: 0.62, attack: 0.08, decay: 0.3, sustain: 0.95, internalFunction: 'pan', targetParamId: 'lens.pan.position', bipolar: true, phaseLock: true },
+      { id: 4, enabled: true, waveform: 'expRise', syncMode: true, syncDivision: '2/1', depth: 0.45, attack: 0.18, decay: 0.4, sustain: 0.8, internalFunction: 'none', targetParamId: 'echo.feedback', bipolar: true, phaseLock: true },
+      { id: 5, enabled: true, waveform: 'sine', syncMode: false, rateHz: 3.2, depth: 0.16, attack: 0.4, decay: 0.3, sustain: 0.7, internalFunction: 'none', targetParamId: 'synth.vibrato', bipolar: true, phaseLock: false },
       { id: 6, enabled: false, internalFunction: 'none', targetParamId: null },
     ],
   },

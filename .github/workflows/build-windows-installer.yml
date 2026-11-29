@@ -1,0 +1,209 @@
+name: Build Windows Installer (.exe — VST3)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_NAME: 'LFO Lens'
+  PUBLISHER_NAME: 'LFO Lens Audio'
+  CMAKE_BUILD_DIR: 'build-windows'
+  ARTIFACTS_OUT: 'dist-windows'
+
+jobs:
+  build-windows-installer:
+    name: Build Windows x64 VST3 Installer (.exe)
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Determine release version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF -replace '^refs/tags/v', ''
+          } elseif ("${{ github.event.inputs.version }}" -ne "") {
+            $ver = "${{ github.event.inputs.version }}"
+          } else {
+            $ver = "1.0.0"
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "value=$ver"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Build LFO Lens Web UI bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Configure CMake (Windows x64 — Visual Studio 2022)
+        run: |
+          cmake -B "${{ env.CMAKE_BUILD_DIR }}" -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 plugin target
+        run: |
+          cmake --build "${{ env.CMAKE_BUILD_DIR }}" --config Release --parallel
+
+      - name: Locate built VST3 bundle (and optional Standalone .exe)
+        id: locate
+        shell: pwsh
+        run: |
+          $vst3 = Get-ChildItem -Path "${{ env.CMAKE_BUILD_DIR }}" -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
+          if (-not $vst3) {
+            Write-Error "Could not locate built .vst3 bundle in ${{ env.CMAKE_BUILD_DIR }}."
+            exit 1
+          }
+
+          $standalone = Get-ChildItem -Path "${{ env.CMAKE_BUILD_DIR }}" -Recurse -File -Filter "*LFO*Lens*.exe" |
+            Where-Object { $_.FullName -match "Release" -and $_.FullName -notmatch "CMakeFiles" } |
+            Select-Object -First 1
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "vst3_path=$($vst3.FullName)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "vst3_name=$($vst3.Name)"
+          if ($standalone) {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "standalone_path=$($standalone.FullName)"
+          } else {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "standalone_path="
+          }
+          Write-Host "Found VST3: $($vst3.FullName)"
+
+      - name: Sign VST3 binary (optional — skipped if secrets not set)
+        if: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+        shell: pwsh
+        env:
+          CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $certPath = "$env:RUNNER_TEMP\codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:CERT_PFX_B64))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
+
+          Get-ChildItem -Path "${{ steps.locate.outputs.vst3_path }}" -Recurse -File -Filter "*.vst3" | ForEach-Object {
+            & $signtool sign /f $certPath /p $env:CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+          }
+          Remove-Item $certPath -Force
+
+      - name: Ensure Inno Setup Compiler (ISCC) is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue)) {
+            $defaultPath = "C:\Program Files (x86)\Inno Setup 6"
+            if (Test-Path "$defaultPath\ISCC.exe") {
+              Add-Content -Path $env:GITHUB_PATH -Value $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              Add-Content -Path $env:GITHUB_PATH -Value $defaultPath
+            }
+          }
+
+      - name: Generate Inno Setup script and compile Windows installer (.exe)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          VST3_PATH: ${{ steps.locate.outputs.vst3_path }}
+          VST3_NAME: ${{ steps.locate.outputs.vst3_name }}
+          STANDALONE_PATH: ${{ steps.locate.outputs.standalone_path }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "${{ env.ARTIFACTS_OUT }}" | Out-Null
+
+          $standaloneComp = ""
+          $standaloneFile = ""
+          $standaloneIcon = ""
+          if ($env:STANDALONE_PATH -ne "") {
+            $standaloneComp = 'Name: "standalone"; Description: "LFO Lens Standalone Application"; Types: full'
+            $standaloneFile = "Source: `"$env:STANDALONE_PATH`"; DestDir: `"{autopf}\LFO Lens`"; Components: standalone; Flags: ignoreversion"
+            $standaloneIcon = 'Name: "{autoprograms}\LFO Lens"; Filename: "{autopf}\LFO Lens\LFO Lens.exe"; Components: standalone'
+          }
+
+          $issContent = @"
+          #define MyAppName "${{ env.PLUGIN_NAME }}"
+          #define MyAppVersion "$env:VERSION"
+          #define MyAppPublisher "${{ env.PUBLISHER_NAME }}"
+
+          [Setup]
+          AppId={{9B4E7F2A-4D12-4C8B-A8E1-74F01E2B9C01}
+          AppName={#MyAppName}
+          AppVersion={#MyAppVersion}
+          AppPublisher={#MyAppPublisher}
+          DefaultDirName={commoncf64}\VST3
+          DisableDirPage=yes
+          DefaultGroupName={#MyAppName}
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          Compression=lzma2/ultra64
+          SolidCompression=yes
+          WizardStyle=modern
+          OutputDir=${{ env.ARTIFACTS_OUT }}
+          OutputBaseFilename=LFO_Lens_Windows_Setup_$env:VERSION
+          PrivilegesRequired=admin
+
+          [Types]
+          Name: "full"; Description: "Full installation"
+          Name: "custom"; Description: "Custom installation"; Flags: iscustom
+
+          [Components]
+          Name: "vst3"; Description: "LFO Lens VST3 Plugin (64-bit)"; Types: full custom; Flags: fixed
+          $standaloneComp
+
+          [Files]
+          Source: "$env:VST3_PATH\*"; DestDir: "{commoncf64}\VST3\$env:VST3_NAME"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
+          $standaloneFile
+
+          [Icons]
+          $standaloneIcon
+          "@
+
+          $issFile = "${{ env.ARTIFACTS_OUT }}\LFO_Lens_Setup.iss"
+          Set-Content -Path $issFile -Value $issContent -Encoding UTF8
+
+          ISCC.exe $issFile
+          Get-ChildItem "${{ env.ARTIFACTS_OUT }}\LFO_Lens_Windows_Setup_*.exe"
+
+      - name: Sign Windows Setup .exe (optional — skipped if secrets not set)
+        if: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $certPath = "$env:RUNNER_TEMP\codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:CERT_PFX_B64))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
+          $installer = "${{ env.ARTIFACTS_OUT }}\LFO_Lens_Windows_Setup_$env:VERSION.exe"
+
+          & $signtool sign /f $certPath /p $env:CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $installer
+          Remove-Item $certPath -Force
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LFO-Lens-Windows-Setup-${{ steps.version.outputs.value }}
+          path: ${{ env.ARTIFACTS_OUT }}/LFO_Lens_Windows_Setup_${{ steps.version.outputs.value }}.exe
+          retention-days: 30
+
+      - name: Attach Windows Setup .exe to GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ARTIFACTS_OUT }}/LFO_Lens_Windows_Setup_${{ steps.version.outputs.value }}.exe

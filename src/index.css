@@ -32,21 +32,92 @@
     0 24px 60px rgba(0, 0, 0, 0.72);
 }
 
-/* Machined Brushed Silver Aluminum Faceplate Trim */
+/* Machined Brushed Stainless Steel Top Faceplate Panel */
+.brushed-steel-panel {
+  background-color: #adb6c1;
+  background-image:
+    /* Fine organic horizontal brushed-steel micro-scratches */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='96'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.012 0.88' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.18'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E"),
+    /* Primary horizontal lathe/belt brush hairlines */
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.14) 0px,
+      rgba(255, 255, 255, 0.14) 1px,
+      rgba(22, 28, 36, 0.065) 1px,
+      rgba(22, 28, 36, 0.065) 2px,
+      transparent 2px,
+      transparent 3px
+    ),
+    /* Secondary broader brush pass variation to break regularity */
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.07) 0px,
+      transparent 2px,
+      rgba(15, 20, 28, 0.055) 4px,
+      transparent 7px
+    ),
+    /* Anisotropic studio light reflection bands across cool stainless steel */
+    linear-gradient(
+      90deg,
+      rgba(45, 53, 64, 0.24) 0%,
+      rgba(244, 248, 252, 0.34) 14%,
+      rgba(130, 141, 155, 0.14) 30%,
+      rgba(250, 252, 255, 0.42) 52%,
+      rgba(90, 100, 114, 0.18) 73%,
+      rgba(238, 244, 250, 0.32) 89%,
+      rgba(36, 43, 52, 0.26) 100%
+    ),
+    /* Base cool brushed stainless steel vertical profile */
+    linear-gradient(
+      180deg,
+      #d6dde5 0%,
+      #bcc5cf 24%,
+      #9ea8b5 62%,
+      #8792a0 92%,
+      #778290 100%
+    );
+  background-blend-mode: overlay, normal, normal, soft-light, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 2px 4px rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(12, 16, 22, 0.82),
+    inset 0 -3px 6px rgba(18, 23, 30, 0.32),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Silkscreened / Etched Typography on Brushed Steel */
+.steel-engraved {
+  text-shadow: 0 1px 0 rgba(240, 245, 252, 0.52);
+}
+
+/* Machined Bezel Cutout for Controls Mounted in Brushed Steel */
+.steel-cutout {
+  box-shadow:
+    0 1px 0 rgba(242, 247, 252, 0.42),
+    inset 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+/* Machined Brushed Silver Hardware Accent (Buttons & Trim) */
 .brushed-silver {
-  background-color: #c8cdd5;
+  background-color: #c2cad4;
   background-image:
     repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.12) 0px,
-      rgba(255, 255, 255, 0.12) 1px,
-      rgba(0, 0, 0, 0.04) 1px,
-      rgba(0, 0, 0, 0.04) 2px
+      0deg,
+      rgba(255, 255, 255, 0.16) 0px,
+      rgba(255, 255, 255, 0.16) 1px,
+      rgba(16, 22, 30, 0.055) 1px,
+      rgba(16, 22, 30, 0.055) 2px
     ),
-    linear-gradient(180deg, #e2e5ea 0%, #c1c6cf 48%, #a7adb8 100%);
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.32) 45%,
+      rgba(70, 80, 94, 0.12) 100%
+    ),
+    linear-gradient(180deg, #dde3ea 0%, #bcc4cf 50%, #9ca5b2 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.75),
-    inset 0 -1px 0 rgba(40, 44, 52, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(30, 36, 44, 0.52);
 }
 
 /* Subtle Recessed Dark Aluminum Well */
@@ -124,6 +195,206 @@
     inset 0 4px 18px rgba(0, 0, 0, 0.9),
     inset 0 0 0 1px rgba(180, 210, 195, 0.08),
     0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Vintage 1970s Aging CRT Standby Dimming & Voltage-Sag Flicker */
+@keyframes vintage-crt-flicker {
+  0% {
+    opacity: 0.44;
+    filter: brightness(0.68) saturate(0.32);
+  }
+  18% {
+    opacity: 0.42;
+    filter: brightness(0.65) saturate(0.3);
+  }
+  19.5% {
+    opacity: 0.25;
+    filter: brightness(0.45) saturate(0.2);
+  }
+  21% {
+    opacity: 0.46;
+    filter: brightness(0.72) saturate(0.35);
+  }
+  52% {
+    opacity: 0.41;
+    filter: brightness(0.64) saturate(0.3);
+  }
+  53% {
+    opacity: 0.3;
+    filter: brightness(0.5) saturate(0.22);
+  }
+  54% {
+    opacity: 0.45;
+    filter: brightness(0.7) saturate(0.34);
+  }
+  55.5% {
+    opacity: 0.22;
+    filter: brightness(0.42) saturate(0.18);
+  }
+  57.5% {
+    opacity: 0.43;
+    filter: brightness(0.66) saturate(0.3);
+  }
+  84% {
+    opacity: 0.4;
+    filter: brightness(0.62) saturate(0.28);
+  }
+  85% {
+    opacity: 0.31;
+    filter: brightness(0.52) saturate(0.22);
+  }
+  86.5% {
+    opacity: 0.44;
+    filter: brightness(0.68) saturate(0.32);
+  }
+  100% {
+    opacity: 0.44;
+    filter: brightness(0.68) saturate(0.32);
+  }
+}
+
+.crt-bypassed-flicker {
+  animation: vintage-crt-flicker 5.4s linear infinite;
+}
+
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.32) 0px,
+    rgba(0, 0, 0, 0.32) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crt-bypassed-flicker {
+    animation: none;
+    opacity: 0.42;
+    filter: brightness(0.65) saturate(0.3);
+  }
+
+  .hw-bay-collapse,
+  .hw-bay-inner,
+  .lfo-tab-card,
+  .lfo-tab-lamp,
+  .knob-cap-glide {
+    transition-duration: 0.01ms !important;
+  }
+
+  .lfo-switch-next,
+  .lfo-switch-prev,
+  .crt-channel-settle {
+    animation: none !important;
+  }
+}
+
+/* Fluid Hardware Drawer Collapse / Expand (Morph, Sequencer, Crossfade, Cross-Mod, Internal FX) */
+.hw-bay-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.hw-bay-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hw-bay-inner {
+  overflow: hidden;
+  min-height: 0;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.994);
+  transform-origin: top center;
+  transition:
+    opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 230ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: opacity, transform;
+}
+
+.hw-bay-collapse[data-open='true'] > .hw-bay-inner {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 250ms cubic-bezier(0.22, 1, 0.36, 1) 45ms,
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Tactile LFO Channel Selector Tab Transitions */
+.lfo-tab-card {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease;
+}
+
+.lfo-tab-lamp {
+  transform-origin: center;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    box-shadow 260ms ease;
+}
+
+/* Directional Channel Switch Micro-Glide */
+@keyframes lfo-switch-from-right {
+  0% {
+    opacity: 0.72;
+    transform: translateX(7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes lfo-switch-from-left {
+  0% {
+    opacity: 0.72;
+    transform: translateX(-7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.lfo-switch-next {
+  animation: lfo-switch-from-right 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lfo-switch-prev {
+  animation: lfo-switch-from-left 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle Optical CRT Channel Relay Phosphor Settle */
+@keyframes crt-channel-settle-pulse {
+  0% {
+    opacity: 0.24;
+    transform: scaleY(0.96);
+  }
+  45% {
+    opacity: 0.1;
+    transform: scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(1);
+  }
+}
+
+.crt-channel-settle {
+  animation: crt-channel-settle-pulse 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Motorized Aluminum Knob Cap Glide on LFO Tab Switch */
+.knob-cap-glide {
+  transition:
+    transform 230ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease;
 }
 
 /* Silver Rack Screw */
