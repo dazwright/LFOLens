@@ -71,8 +71,14 @@ jobs:
         id: locate
         shell: bash
         run: |
-          AU_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "*.component" | head -n 1)
-          VST3_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "*.vst3" | head -n 1)
+          AU_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -path "*/Release/*" -type d -name "*.component" | head -n 1)
+          if [[ -z "${AU_BUNDLE}" ]]; then
+            AU_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "*.component" | head -n 1)
+          fi
+          VST3_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -path "*/Release/*" -type d -name "*.vst3" | head -n 1)
+          if [[ -z "${VST3_BUNDLE}" ]]; then
+            VST3_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "*.vst3" | head -n 1)
+          fi
 
           if [[ -z "${AU_BUNDLE}" || -z "${VST3_BUNDLE}" ]]; then
             echo "Error: Could not locate both .component (AU) and .vst3 (VST3) bundles in ${CMAKE_BUILD_DIR}."
@@ -147,17 +153,29 @@ jobs:
           # - NEVER relocates the bundle (BundleIsRelocatable = false)
           # - ONLY upgrades/replaces this exact bundle identifier (BundleHasStrictIdentifier = true)
           # - NEVER deletes or modifies any other .component or .vst3 in /Library/Audio/Plug-Ins/
-          pkgbuild --analyze --root "${ARTIFACTS_OUT}/stage-au" "${ARTIFACTS_OUT}/au-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "${ARTIFACTS_OUT}/au-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleHasStrictIdentifier true" "${ARTIFACTS_OUT}/au-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "${ARTIFACTS_OUT}/au-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleOverwriteAction upgrade" "${ARTIFACTS_OUT}/au-components.plist"
+          configure_component_plist() {
+            local stage_dir="$1"
+            local plist_path="$2"
+            pkgbuild --analyze --root "${stage_dir}" "${plist_path}"
+            echo "Analyzed component plist (${plist_path}):"
+            cat "${plist_path}"
 
-          pkgbuild --analyze --root "${ARTIFACTS_OUT}/stage-vst3" "${ARTIFACTS_OUT}/vst3-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "${ARTIFACTS_OUT}/vst3-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleHasStrictIdentifier true" "${ARTIFACTS_OUT}/vst3-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "${ARTIFACTS_OUT}/vst3-components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleOverwriteAction upgrade" "${ARTIFACTS_OUT}/vst3-components.plist"
+            local idx=0
+            while /usr/libexec/PlistBuddy -c "Print :${idx}" "${plist_path}" >/dev/null 2>&1; do
+              /usr/libexec/PlistBuddy -c "Set :${idx}:BundleIsRelocatable false" "${plist_path}" 2>/dev/null || \
+                /usr/libexec/PlistBuddy -c "Add :${idx}:BundleIsRelocatable bool false" "${plist_path}"
+              /usr/libexec/PlistBuddy -c "Set :${idx}:BundleHasStrictIdentifier true" "${plist_path}" 2>/dev/null || \
+                /usr/libexec/PlistBuddy -c "Add :${idx}:BundleHasStrictIdentifier bool true" "${plist_path}"
+              /usr/libexec/PlistBuddy -c "Set :${idx}:BundleIsVersionChecked false" "${plist_path}" 2>/dev/null || \
+                /usr/libexec/PlistBuddy -c "Add :${idx}:BundleIsVersionChecked bool false" "${plist_path}"
+              /usr/libexec/PlistBuddy -c "Set :${idx}:BundleOverwriteAction upgrade" "${plist_path}" 2>/dev/null || \
+                /usr/libexec/PlistBuddy -c "Add :${idx}:BundleOverwriteAction string upgrade" "${plist_path}"
+              idx=$((idx + 1))
+            done
+          }
+
+          configure_component_plist "${ARTIFACTS_OUT}/stage-au" "${ARTIFACTS_OUT}/au-components.plist"
+          configure_component_plist "${ARTIFACTS_OUT}/stage-vst3" "${ARTIFACTS_OUT}/vst3-components.plist"
 
           # Package each single-bundle staging dir with --root + strict --component-plist so macOS Installer
           # merges into /Library/Audio/Plug-Ins/Components and /VST3 without touching any other plugins
