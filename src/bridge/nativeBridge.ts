@@ -1,47 +1,16 @@
 export interface NativeHostInfo {
   nativeHost: boolean;
+  isMidiFx: boolean;
   manufacturer: string;
   pluginName: string;
   platform: string;
 }
 
-export interface NativePluginSummary {
-  id: string;
-  name: string;
-  manufacturer: string;
-  format: 'AU' | 'VST3' | string;
-  category: 'instrument' | 'effect';
-  isInstrument: boolean;
-  pluginCategory?: string;
-  version?: string;
-}
-
-export interface NativeHostedParam {
-  index: number;
-  id: string;
-  name: string;
-  label: string;
+export interface NativeIncomingMidi {
+  seq: number;
+  channel: number;
+  cc: number;
   value: number;
-  defaultValue: number;
-  text: string;
-}
-
-export interface NativeHostedPlugin {
-  id: string;
-  name: string;
-  manufacturer: string;
-  format: 'AU' | 'VST3' | string;
-  category: 'instrument' | 'effect';
-  bypassed: boolean;
-  hasEditor: boolean;
-  params: NativeHostedParam[];
-}
-
-export interface NativeScanProgress {
-  scanning: boolean;
-  progress: number;
-  currentPlugin: string;
-  plugins: NativePluginSummary[];
 }
 
 export interface NativeTelemetry {
@@ -50,14 +19,12 @@ export interface NativeTelemetry {
   vuRight: number;
   peakLeft: boolean;
   peakRight: boolean;
+  incomingMidi?: NativeIncomingMidi;
 }
 
 export interface NativeReadyResponse {
   hostInfo: NativeHostInfo;
-  plugins: NativePluginSummary[];
-  activePlugin: NativeHostedPlugin | null;
   bpm: number;
-  scanning: boolean;
 }
 
 export interface NativeDspConfig {
@@ -69,6 +36,12 @@ export interface NativeDspConfig {
   outputGain: number;
 }
 
+export interface NativeMidiTargetFrame {
+  channel: number;
+  cc: number;
+  value: number;
+}
+
 export interface NativeModFrame {
   filterCutoff: number;
   filterReso: number;
@@ -77,7 +50,7 @@ export interface NativeModFrame {
   gateFloor: number;
   panPos: number;
   panWidth: number;
-  hostedParams: Array<{ index: number; value: number }>;
+  midiTargets: NativeMidiTargetFrame[];
 }
 
 interface JuceBackend {
@@ -108,11 +81,19 @@ export function getNativeHostInfo(): NativeHostInfo | null {
   const w = window as JuceWindow;
   const raw = w.__JUCE__?.initialisationData?.lfoLensHost?.[0];
   if (raw && typeof raw === 'object') {
-    return raw as NativeHostInfo;
+    const obj = raw as Partial<NativeHostInfo>;
+    return {
+      nativeHost: true,
+      isMidiFx: Boolean(obj.isMidiFx),
+      manufacturer: obj.manufacturer || 'Daz Corp',
+      pluginName: obj.pluginName || 'LFO Lens',
+      platform: obj.platform || 'Desktop',
+    };
   }
   if (w.__JUCE__?.backend) {
     return {
       nativeHost: true,
+      isMidiFx: false,
       manufacturer: 'Daz Corp',
       pluginName: 'LFO Lens',
       platform: 'Desktop',
@@ -172,7 +153,7 @@ function sendNativeRequest<T>(action: string, payload: Record<string, unknown> =
     const timer = window.setTimeout(() => {
       pendingRequests.delete(requestId);
       reject(new Error(`Native host timeout for action "${action}"`));
-    }, 15000);
+    }, 10000);
 
     pendingRequests.set(requestId, {
       resolve: (data) => resolve(data as T),
@@ -192,54 +173,22 @@ export function nativeReady(): Promise<NativeReadyResponse> {
   return sendNativeRequest<NativeReadyResponse>('ready');
 }
 
-export function nativeStartScan(forceRescan: boolean): Promise<{ started: boolean }> {
-  return sendNativeRequest<{ started: boolean }>('startScan', { forceRescan });
-}
-
-export function nativeLoadPlugin(id: string): Promise<{ activePlugin: NativeHostedPlugin | null }> {
-  return sendNativeRequest<{ activePlugin: NativeHostedPlugin | null }>('loadPlugin', { id });
-}
-
-export function nativeUnloadPlugin(): Promise<{ activePlugin: null }> {
-  return sendNativeRequest<{ activePlugin: null }>('unloadPlugin');
-}
-
-export function nativeSetBypass(bypassed: boolean): Promise<{ bypassed: boolean }> {
-  return sendNativeRequest<{ bypassed: boolean }>('setBypass', { bypassed });
-}
-
-export function nativeOpenPluginEditor(): Promise<{ opened: boolean }> {
-  return sendNativeRequest<{ opened: boolean }>('openPluginEditor');
-}
-
-export function nativeSetHostedParam(index: number, value: number): Promise<{ text: string }> {
-  return sendNativeRequest<{ text: string }>('setHostedParam', { index, value });
-}
-
 export function nativeSetDspConfig(config: NativeDspConfig): Promise<void> {
   return sendNativeRequest<void>('setDspConfig', { ...config });
+}
+
+export function nativeTriggerCcPulse(channel: number, cc: number): Promise<void> {
+  return sendNativeRequest<void>('triggerCcPulse', { channel, cc });
+}
+
+export function nativeSetManualCc(channel: number, cc: number, value: number): Promise<void> {
+  return sendNativeRequest<void>('setManualCc', { channel, cc, value });
 }
 
 export function nativeSendModFrame(frame: NativeModFrame): void {
   const backend = getJuceBackend();
   if (!backend) return;
   backend.emitEvent('lfoLensModFrame', frame);
-}
-
-export function subscribeNativeScanProgress(
-  listener: (progress: NativeScanProgress) => void
-): () => void {
-  const backend = getJuceBackend();
-  if (!backend) return () => {};
-  const token = backend.addEventListener('lfoLensScanProgress', (raw: unknown) => {
-    if (!raw || typeof raw !== 'object') return;
-    listener(raw as NativeScanProgress);
-  });
-  return () => {
-    if (token !== undefined && backend.removeEventListener) {
-      backend.removeEventListener(token);
-    }
-  };
 }
 
 export function subscribeNativeTelemetry(

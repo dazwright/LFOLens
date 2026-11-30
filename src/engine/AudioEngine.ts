@@ -246,9 +246,10 @@ export class LfoLensAudioEngine {
   // Native JUCE 8 host bridge state (zero-allocation per-frame buffers)
   private nativeHost = isNativeJuceHost();
   private nativeTelemetryActive = false;
-  private nativeHostedPool: Array<{ index: number; value: number }> = Array.from(
+  private stripCcTargetMap = new Map<string, { channel: number; cc: number }>();
+  private nativeMidiTargetPool: Array<{ channel: number; cc: number; value: number }> = Array.from(
     { length: 12 },
-    () => ({ index: 0, value: 0 })
+    () => ({ channel: 1, cc: 74, value: 0.5 })
   );
   private nativeModFrame: NativeModFrame = {
     filterCutoff: 0.62,
@@ -258,10 +259,10 @@ export class LfoLensAudioEngine {
     gateFloor: 0.16,
     panPos: 0.5,
     panWidth: 0.82,
-    hostedParams: [],
+    midiTargets: [],
   };
-  private nativeCurrentModIndices = new Set<number>();
-  private nativePrevModIndices = new Set<number>();
+  private nativeCurrentCcIds = new Set<string>();
+  private nativePrevCcIds = new Set<string>();
 
   public telemetry: LiveTelemetry = {
     lfoOutputs: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
@@ -434,6 +435,14 @@ export class LfoLensAudioEngine {
       (t.vuRight - this.telemetry.vuRight) * (t.vuRight > this.telemetry.vuRight ? 0.45 : 0.18);
     this.telemetry.peakLeft = t.peakLeft || this.telemetry.vuLeft > 0.86;
     this.telemetry.peakRight = t.peakRight || this.telemetry.vuRight > 0.86;
+  }
+
+  public setStripCcTargets(targets: Array<{ id: string; channel: number; cc: number }>): void {
+    this.stripCcTargetMap.clear();
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      this.stripCcTargetMap.set(t.id, { channel: t.channel, cc: t.cc });
+    }
   }
 
   public triggerLfoEnvelope(lfoId?: number): void {
@@ -1130,59 +1139,60 @@ export class LfoLensAudioEngine {
     frame.panPos = p['lens.pan.position'] ?? 0.5;
     frame.panWidth = p['lens.pan.width'] ?? 0.82;
 
-    const hostedList = frame.hostedParams;
-    hostedList.length = 0;
+    const midiList = frame.midiTargets;
+    midiList.length = 0;
 
-    const currentIndices = this.nativeCurrentModIndices;
-    currentIndices.clear();
+    const currentIds = this.nativeCurrentCcIds;
+    currentIds.clear();
 
     if (!this.lfoLensBypassed) {
       for (let i = 0; i < this.lfos.length; i++) {
         const lfo = this.lfos[i];
-        if (!lfo.enabled || !lfo.targetParamId || !lfo.targetParamId.startsWith('hosted.')) {
+        const targetId = lfo.targetParamId;
+        if (!lfo.enabled || !targetId || !targetId.startsWith('cc.') || currentIds.has(targetId)) {
           continue;
         }
-        const idx = Number(lfo.targetParamId.slice(7));
-        if (!Number.isInteger(idx) || idx < 0 || currentIndices.has(idx)) continue;
-        currentIndices.add(idx);
+        const cfg = this.stripCcTargetMap.get(targetId);
+        if (!cfg) continue;
 
-        const val = p[lfo.targetParamId];
-        if (val === undefined) continue;
+        currentIds.add(targetId);
+        const val = p[targetId] ?? this.baseParams[targetId] ?? 0.5;
 
-        let slot = this.nativeHostedPool[hostedList.length];
+        let slot = this.nativeMidiTargetPool[midiList.length];
         if (!slot) {
-          slot = { index: idx, value: val };
-          this.nativeHostedPool.push(slot);
+          slot = { channel: cfg.channel, cc: cfg.cc, value: val };
+          this.nativeMidiTargetPool.push(slot);
         } else {
-          slot.index = idx;
+          slot.channel = cfg.channel;
+          slot.cc = cfg.cc;
           slot.value = val;
         }
-        hostedList.push(slot);
+        midiList.push(slot);
       }
     }
 
-    // Any hosted param that was modulated on the previous frame but is no longer modulated
-    // snaps cleanly back to its base knob value once.
-    this.nativePrevModIndices.forEach((prevIdx) => {
-      if (currentIndices.has(prevIdx)) return;
-      const baseKey = `hosted.${prevIdx}`;
-      const baseVal = this.baseParams[baseKey];
-      if (baseVal === undefined) return;
-      let slot = this.nativeHostedPool[hostedList.length];
+    // Any CC target that was modulated last frame but is no longer modulated snaps cleanly
+    // back to its resting knob value once.
+    this.nativePrevCcIds.forEach((prevId) => {
+      if (currentIds.has(prevId)) return;
+      const cfg = this.stripCcTargetMap.get(prevId);
+      if (!cfg) return;
+      const baseVal = this.baseParams[prevId] ?? 0.5;
+      let slot = this.nativeMidiTargetPool[midiList.length];
       if (!slot) {
-        slot = { index: prevIdx, value: baseVal };
-        this.nativeHostedPool.push(slot);
+        slot = { channel: cfg.channel, cc: cfg.cc, value: baseVal };
+        this.nativeMidiTargetPool.push(slot);
       } else {
-        slot.index = prevIdx;
+        slot.channel = cfg.channel;
+        slot.cc = cfg.cc;
         slot.value = baseVal;
       }
-      hostedList.push(slot);
+      midiList.push(slot);
     });
 
-    // Swap prev/current sets without heap allocation
-    const tmp = this.nativePrevModIndices;
-    this.nativePrevModIndices = currentIndices;
-    this.nativeCurrentModIndices = tmp;
+    const tmp = this.nativePrevCcIds;
+    this.nativePrevCcIds = currentIds;
+    this.nativeCurrentCcIds = tmp;
 
     nativeSendModFrame(frame);
   }

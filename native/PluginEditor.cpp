@@ -33,8 +33,9 @@ juce::var LFOLensAudioProcessorEditor::createHostInfoVar()
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("nativeHost", true);
+    obj->setProperty ("isMidiFx", LFOLensAudioProcessor::isMidiFxBuild());
     obj->setProperty ("manufacturer", "Daz Corp");
-    obj->setProperty ("pluginName", "LFO Lens");
+    obj->setProperty ("pluginName", LFOLensAudioProcessor::isMidiFxBuild() ? "LFO Lens MIDI" : "LFO Lens");
 #if JUCE_MAC
     obj->setProperty ("platform", "macOS");
 #elif JUCE_WINDOWS
@@ -101,25 +102,33 @@ LFOLensAudioProcessorEditor::LFOLensAudioProcessorEditor (LFOLensAudioProcessor&
 LFOLensAudioProcessorEditor::~LFOLensAudioProcessorEditor()
 {
     stopTimer();
-    activeScanner.reset();
-    closeHostedPluginEditorWindow();
 }
 
 void LFOLensAudioProcessorEditor::timerCallback()
 {
-    if (activeScanner != nullptr)
-        stepPluginScan();
+    if (! pageReady)
+        return;
 
-    if (pageReady)
+    auto* payload = new juce::DynamicObject();
+    payload->setProperty ("bpm", audioProcessor.getHostBpm());
+    payload->setProperty ("vuLeft", static_cast<double> (audioProcessor.getVuLeft()));
+    payload->setProperty ("vuRight", static_cast<double> (audioProcessor.getVuRight()));
+    payload->setProperty ("peakLeft", audioProcessor.getPeakLeft());
+    payload->setProperty ("peakRight", audioProcessor.getPeakRight());
+
+    const auto midiSnap = audioProcessor.getLastIncomingMidi();
+    if (midiSnap.seq != lastForwardedMidiSeq)
     {
-        auto* payload = new juce::DynamicObject();
-        payload->setProperty ("bpm", audioProcessor.getHostBpm());
-        payload->setProperty ("vuLeft", static_cast<double> (audioProcessor.getVuLeft()));
-        payload->setProperty ("vuRight", static_cast<double> (audioProcessor.getVuRight()));
-        payload->setProperty ("peakLeft", audioProcessor.getPeakLeft());
-        payload->setProperty ("peakRight", audioProcessor.getPeakRight());
-        webView.emitEventIfBrowserIsVisible ("lfoLensTelemetry", juce::var (payload));
+        lastForwardedMidiSeq = midiSnap.seq;
+        auto* midiObj = new juce::DynamicObject();
+        midiObj->setProperty ("seq", static_cast<int> (midiSnap.seq));
+        midiObj->setProperty ("channel", midiSnap.channel);
+        midiObj->setProperty ("cc", midiSnap.cc);
+        midiObj->setProperty ("value", midiSnap.value);
+        payload->setProperty ("incomingMidi", juce::var (midiObj));
     }
+
+    webView.emitEventIfBrowserIsVisible ("lfoLensTelemetry", juce::var (payload));
 }
 
 void LFOLensAudioProcessorEditor::sendResponse (const juce::var& requestId,
@@ -146,84 +155,12 @@ void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
     const auto action = message.getProperty ("action", "").toString();
     const auto payload = message.getProperty ("payload", {});
 
-    if (action == "ready" || action == "getPlugins")
+    if (action == "ready")
     {
         pageReady = true;
         auto* data = new juce::DynamicObject();
         data->setProperty ("hostInfo", createHostInfoVar());
-        data->setProperty ("plugins", audioProcessor.serializeKnownPlugins());
-        data->setProperty ("activePlugin", audioProcessor.serializeActiveHostedPlugin());
         data->setProperty ("bpm", audioProcessor.getHostBpm());
-        data->setProperty ("scanning", activeScanner != nullptr);
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "startScan")
-    {
-        pageReady = true;
-        const bool forceRescan = static_cast<bool> (payload.getProperty ("forceRescan", true));
-        startPluginScan (forceRescan);
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("started", true);
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "loadPlugin")
-    {
-        const auto identifier = payload.getProperty ("id", "").toString();
-        closeHostedPluginEditorWindow();
-
-        juce::String err;
-        if (! audioProcessor.loadHostedPlugin (identifier, err))
-        {
-            sendResponse (requestId, false, {}, err);
-            return;
-        }
-
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("activePlugin", audioProcessor.serializeActiveHostedPlugin());
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "unloadPlugin")
-    {
-        closeHostedPluginEditorWindow();
-        audioProcessor.unloadHostedPlugin();
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("activePlugin", {});
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "setBypass")
-    {
-        const bool bypassed = static_cast<bool> (payload.getProperty ("bypassed", false));
-        audioProcessor.setHostedPluginBypass (bypassed);
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("bypassed", bypassed);
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "openPluginEditor")
-    {
-        openHostedPluginEditorWindow();
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("opened", hostedWindow != nullptr);
-        sendResponse (requestId, true, juce::var (data));
-        return;
-    }
-
-    if (action == "setHostedParam")
-    {
-        const int index = static_cast<int> (payload.getProperty ("index", -1));
-        const float value = static_cast<float> (static_cast<double> (payload.getProperty ("value", 0.0)));
-        const auto formatted = audioProcessor.setHostedParameterValue (index, value);
-        auto* data = new juce::DynamicObject();
-        data->setProperty ("text", formatted);
         sendResponse (requestId, true, juce::var (data));
         return;
     }
@@ -238,6 +175,25 @@ void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
         const float outGain = static_cast<float> (static_cast<double> (payload.getProperty ("outputGain", 0.78)));
 
         audioProcessor.setDspConfig (filterOn, filterModeIdx, gateOn, panOn, wetDry, outGain);
+        sendResponse (requestId, true, {});
+        return;
+    }
+
+    if (action == "triggerCcPulse")
+    {
+        const int ch = static_cast<int> (payload.getProperty ("channel", 1));
+        const int cc = static_cast<int> (payload.getProperty ("cc", 74));
+        audioProcessor.triggerMidiCcLearnPulse (ch, cc);
+        sendResponse (requestId, true, {});
+        return;
+    }
+
+    if (action == "setManualCc")
+    {
+        const int ch = static_cast<int> (payload.getProperty ("channel", 1));
+        const int cc = static_cast<int> (payload.getProperty ("cc", 74));
+        const float val = static_cast<float> (static_cast<double> (payload.getProperty ("value", 0.5)));
+        audioProcessor.setManualMidiCcValue (ch, cc, val);
         sendResponse (requestId, true, {});
         return;
     }
@@ -259,144 +215,27 @@ void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
         static_cast<float> (static_cast<double> (message.getProperty ("panPos", 0.5))),
         static_cast<float> (static_cast<double> (message.getProperty ("panWidth", 0.82))));
 
-    const auto hostedMods = message.getProperty ("hostedParams", {});
-    if (hostedMods.isArray())
+    int activeSlotCount = 0;
+    const auto midiTargets = message.getProperty ("midiTargets", {});
+    if (midiTargets.isArray())
     {
-        if (const auto* arr = hostedMods.getArray())
+        if (const auto* arr = midiTargets.getArray())
         {
             for (const auto& entry : *arr)
             {
+                if (activeSlotCount >= LFOLensAudioProcessor::kMaxMidiCcSlots)
+                    break;
                 if (! entry.isObject())
                     continue;
-                const int idx = static_cast<int> (entry.getProperty ("index", -1));
-                const float val = static_cast<float> (static_cast<double> (entry.getProperty ("value", 0.0)));
-                if (idx >= 0)
-                    audioProcessor.setHostedParameterValue (idx, val);
+                const int ch = static_cast<int> (entry.getProperty ("channel", 1));
+                const int cc = static_cast<int> (entry.getProperty ("cc", 74));
+                const float val = static_cast<float> (static_cast<double> (entry.getProperty ("value", 0.5)));
+                audioProcessor.updateMidiCcSlot (activeSlotCount, true, ch, cc, val);
+                ++activeSlotCount;
             }
         }
     }
-}
-
-void LFOLensAudioProcessorEditor::startPluginScan (bool forceRescan)
-{
-    activeScanner.reset();
-    scanFormatIndex = 0;
-
-    if (forceRescan)
-        audioProcessor.getKnownPluginList().clear();
-
-    auto& formatManager = audioProcessor.getFormatManager();
-    const int numFormats = formatManager.getNumFormats();
-
-    while (scanFormatIndex < numFormats)
-    {
-        auto* format = formatManager.getFormat (scanFormatIndex);
-        if (format != nullptr)
-        {
-            const auto searchPaths = format->getDefaultLocationsToSearch();
-            activeScanner = std::make_unique<juce::PluginDirectoryScanner> (
-                audioProcessor.getKnownPluginList(),
-                *format,
-                searchPaths,
-                true,
-                LFOLensAudioProcessor::getDeadMansPedalFile(),
-                false);
-            break;
-        }
-        ++scanFormatIndex;
-    }
-
-    auto* evt = new juce::DynamicObject();
-    evt->setProperty ("scanning", activeScanner != nullptr);
-    evt->setProperty ("progress", activeScanner != nullptr ? 2 : 100);
-    evt->setProperty ("currentPlugin", activeScanner != nullptr ? "Initializing AU / VST3 scan..." : "");
-    evt->setProperty ("plugins", audioProcessor.serializeKnownPlugins());
-    webView.emitEventIfBrowserIsVisible ("lfoLensScanProgress", juce::var (evt));
-}
-
-void LFOLensAudioProcessorEditor::stepPluginScan()
-{
-    if (activeScanner == nullptr)
-        return;
-
-    juce::String pluginBeingScanned;
-    const bool hasMoreInFormat = activeScanner->scanNextFile (true, pluginBeingScanned);
-    audioProcessor.removeSelfFromKnownPlugins();
-
-    auto& formatManager = audioProcessor.getFormatManager();
-    const int numFormats = std::max (1, formatManager.getNumFormats());
-
-    if (! hasMoreInFormat)
-    {
-        activeScanner.reset();
-        ++scanFormatIndex;
-
-        while (scanFormatIndex < formatManager.getNumFormats())
-        {
-            if (auto* format = formatManager.getFormat (scanFormatIndex))
-            {
-                activeScanner = std::make_unique<juce::PluginDirectoryScanner> (
-                    audioProcessor.getKnownPluginList(),
-                    *format,
-                    format->getDefaultLocationsToSearch(),
-                    true,
-                    LFOLensAudioProcessor::getDeadMansPedalFile(),
-                    false);
-                break;
-            }
-            ++scanFormatIndex;
-        }
-    }
-
-    const bool stillScanning = activeScanner != nullptr;
-    int overallProgress = 100;
-    if (stillScanning)
-    {
-        const float formatFraction = activeScanner->getProgress();
-        const float combined = (static_cast<float> (scanFormatIndex) + formatFraction)
-                               / static_cast<float> (numFormats);
-        overallProgress = juce::jlimit (3, 99, static_cast<int> (combined * 100.0f));
-    }
-    else
-    {
-        audioProcessor.saveCachedPluginList();
-    }
-
-    auto* evt = new juce::DynamicObject();
-    evt->setProperty ("scanning", stillScanning);
-    evt->setProperty ("progress", overallProgress);
-    evt->setProperty ("currentPlugin", pluginBeingScanned);
-    evt->setProperty ("plugins", audioProcessor.serializeKnownPlugins());
-    webView.emitEventIfBrowserIsVisible ("lfoLensScanProgress", juce::var (evt));
-}
-
-void LFOLensAudioProcessorEditor::openHostedPluginEditorWindow()
-{
-    if (hostedWindow != nullptr)
-    {
-        hostedWindow->toFront (true);
-        return;
-    }
-
-    auto* hosted = audioProcessor.getHostedPluginRaw();
-    if (hosted == nullptr || ! hosted->hasEditor())
-        return;
-
-    if (auto* editor = hosted->createEditorIfNeeded())
-    {
-        hostedWindow = std::make_unique<HostedPluginWindow> (
-            hosted->getName() + " — Hosted by LFO Lens (Daz Corp)",
-            editor,
-            [this]
-            {
-                closeHostedPluginEditorWindow();
-            });
-    }
-}
-
-void LFOLensAudioProcessorEditor::closeHostedPluginEditorWindow()
-{
-    hostedWindow.reset();
+    audioProcessor.clearUnusedMidiCcSlots (activeSlotCount);
 }
 
 std::unordered_map<std::string, LFOLensAudioProcessorEditor::EmbeddedAsset>

@@ -177,3 +177,11 @@ export interface LiveTelemetry {
   activeChordName: string;
   isPlaying: boolean;
 }
+
+export interface StripCcTarget {
+  id: string;
+  name: string;
+  channel: number; // 1..16
+  cc: number; // 1..119
+  defaultValue: number; // 0..1
+}

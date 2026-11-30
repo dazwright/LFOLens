@@ -2,19 +2,41 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include <array>
 #include <atomic>
-#include <memory>
+
+#ifndef LFOLENS_MIDI_FX
+#define LFOLENS_MIDI_FX 0
+#endif
 
 class LFOLensAudioProcessor final : public juce::AudioProcessor
 {
 public:
+    static constexpr int kMaxMidiCcSlots = 12;
+
+    struct MidiCcSlotState
+    {
+        std::atomic<bool> active { false };
+        std::atomic<int> channel { 1 };
+        std::atomic<int> ccNumber { 74 };
+        std::atomic<float> value01 { 0.5f };
+    };
+
+    struct IncomingMidiSnapshot
+    {
+        uint32_t seq { 0 };
+        int channel { 1 };
+        int cc { 0 };
+        int value { 0 };
+    };
+
     LFOLensAudioProcessor();
     ~LFOLensAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
-
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -35,31 +57,9 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
-    juce::AudioPluginFormatManager& getFormatManager() noexcept { return formatManager; }
-    juce::KnownPluginList& getKnownPluginList() noexcept { return knownPlugins; }
+    static constexpr bool isMidiFxBuild() noexcept { return LFOLENS_MIDI_FX != 0; }
 
-    static bool isSelfPlugin (const juce::PluginDescription& desc);
-    static juce::File getPluginCacheFile();
-    static juce::File getDeadMansPedalFile();
-
-    void loadCachedPluginList();
-    void saveCachedPluginList();
-    void removeSelfFromKnownPlugins();
-
-    bool loadHostedPlugin (const juce::String& identifier, juce::String& errorOut);
-    void unloadHostedPlugin();
-    void setHostedPluginBypass (bool bypassed) noexcept;
-    bool isHostedPluginBypassed() const noexcept { return hostedPluginBypassed.load (std::memory_order_relaxed); }
-    juce::AudioPluginInstance* getHostedPluginRaw() noexcept { return hostedPlugin.get(); }
-    juce::CriticalSection& getHostedPluginLock() noexcept { return hostedPluginLock; }
-
-    juce::String setHostedParameterValue (int paramIndex, float norm01);
-
-    juce::var serializeKnownPlugins() const;
-    juce::var serializeActiveHostedPlugin() const;
-
-    // Real-time DSP controls synced from WebView UI
+    // Internal LFO Lens DSP parameters driven by the WebView modulation engine
     void setDspConfig (bool filterOn,
                        int filterModeIdx,
                        bool gateOn,
@@ -75,52 +75,79 @@ public:
                                      float panPosNorm,
                                      float panWidthNorm) noexcept;
 
-    // Live audio telemetry read by editor timer
+    // Lock-free MIDI CC output targets & Learn Pulse generator (audio-thread safe)
+    void updateMidiCcSlot (int slotIndex, bool active, int channel, int ccNumber, float value01) noexcept;
+    void clearUnusedMidiCcSlots (int activeCount) noexcept;
+    void triggerMidiCcLearnPulse (int channel, int ccNumber) noexcept;
+    void setManualMidiCcValue (int channel, int ccNumber, float value01) noexcept;
+
+    // Live telemetry read by the WebView editor timer
     double getHostBpm() const noexcept { return hostBpm.load (std::memory_order_relaxed); }
     float getVuLeft() const noexcept { return vuLeft.load (std::memory_order_relaxed); }
     float getVuRight() const noexcept { return vuRight.load (std::memory_order_relaxed); }
     bool getPeakLeft() const noexcept { return peakLeft.load (std::memory_order_relaxed); }
     bool getPeakRight() const noexcept { return peakRight.load (std::memory_order_relaxed); }
+    IncomingMidiSnapshot getLastIncomingMidi() const noexcept;
+
+    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     juce::AudioProcessorValueTreeState apvts;
-    juce::AudioPluginFormatManager formatManager;
-    juce::KnownPluginList knownPlugins;
 
-    mutable juce::CriticalSection hostedPluginLock;
-    std::unique_ptr<juce::AudioPluginInstance> hostedPlugin;
-    juce::PluginDescription hostedPluginDesc;
-    std::atomic<bool> hostedPluginBypassed { false };
+    double currentSampleRate { 44100.0 };
+    int currentBlockSize { 512 };
 
-    double currentSampleRate = 44100.0;
-    int currentBlockSize = 512;
+    // Real-time MIDI CC output state (completely lock-free, zero allocations)
+    std::array<MidiCcSlotState, kMaxMidiCcSlots> midiCcSlots;
+    std::array<int, kMaxMidiCcSlots> lastSentCcValues;
+    std::array<int, kMaxMidiCcSlots> lastSentCcNumbers;
+    std::array<int, kMaxMidiCcSlots> lastSentCcChannels;
 
-    juce::AudioBuffer<float> dryBuffer;
-    juce::dsp::StateVariableTPTFilter<float> svfFilter;
+    // Isolated MIDI CC Learn Pulse (sweeps a single CC cleanly for 1.2s so DAW MIDI Learn locks immediately)
+    std::atomic<bool> pulseRequested { false };
+    std::atomic<int> pulseChannel { 1 };
+    std::atomic<int> pulseCcNumber { 74 };
+    bool pulseActive { false };
+    int pulseSamplesRemaining { 0 };
+    int pulseTotalSamples { 1 };
+    int pulseLastValue { -1 };
 
-    // Lock-free DSP parameter atomics
+    // Immediate manual knob tweak CC send (single event outside LFO loop)
+    std::atomic<bool> manualCcPending { false };
+    std::atomic<int> manualCcChannel { 1 };
+    std::atomic<int> manualCcNumber { 74 };
+    std::atomic<int> manualCcValue { 0 };
+
+    // Incoming MIDI CC detector (so users can detect/learn CCs directly from DAW/controller)
+    std::atomic<uint32_t> incomingMidiSeq { 0 };
+    std::atomic<int> incomingMidiChannel { 1 };
+    std::atomic<int> incomingMidiCc { 0 };
+    std::atomic<int> incomingMidiValue { 0 };
+
+    // Internal LFO Lens DSP state (used in Audio FX build)
     std::atomic<bool> filterEnabled { false };
     std::atomic<int> filterMode { 0 }; // 0=LP, 1=BP, 2=HP
+    std::atomic<bool> gateEnabled { false };
+    std::atomic<bool> panEnabled { false };
+    std::atomic<float> wetDryMix { 1.0f };
+    std::atomic<float> outputGain { 0.78f };
+
     std::atomic<float> filterCutoffNorm { 0.56f };
     std::atomic<float> filterResoNorm { 0.34f };
     std::atomic<float> filterDriveNorm { 0.14f };
-
-    std::atomic<bool> gateEnabled { false };
     std::atomic<float> gateDepthNorm { 0.78f };
     std::atomic<float> gateFloorNorm { 0.16f };
-
-    std::atomic<bool> panEnabled { false };
     std::atomic<float> panPosNorm { 0.5f };
     std::atomic<float> panWidthNorm { 0.82f };
 
-    std::atomic<float> wetDryMix { 1.0f };
-    std::atomic<float> outputGain { 0.78f };
-    float smoothedGain = 0.78f;
+    juce::dsp::StateVariableTPTFilter<float> svfFilter;
+    juce::AudioBuffer<float> dryBuffer;
+    float smoothedGain { 0.78f };
 
     // Live telemetry atomics
-    std::atomic<double> hostBpm { 108.0 };
+    std::atomic<double> hostBpm { 120.0 };
     std::atomic<float> vuLeft { 0.0f };
     std::atomic<float> vuRight { 0.0f };
     std::atomic<bool> peakLeft { false };

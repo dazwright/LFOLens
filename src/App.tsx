@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cable, Radio, X } from 'lucide-react';
 import type {
   CrossModRouting,
@@ -14,6 +14,7 @@ import type {
   ParamMeta,
   PlayPattern,
   PluginUnit,
+  StripCcTarget,
 } from './types/plugin';
 import {
   ALL_PARAMS_MAP,
@@ -38,24 +39,51 @@ import { clamp } from './utils/math';
 import {
   getNativeHostInfo,
   isNativeJuceHost,
-  nativeLoadPlugin,
-  nativeOpenPluginEditor,
   nativeReady,
-  nativeSetBypass,
   nativeSetDspConfig,
-  nativeSetHostedParam,
-  nativeStartScan,
-  nativeUnloadPlugin,
-  subscribeNativeScanProgress,
+  nativeSetManualCc,
+  nativeTriggerCcPulse,
   subscribeNativeTelemetry,
-  type NativeHostedPlugin,
-  type NativePluginSummary,
+  type NativeIncomingMidi,
 } from './bridge/nativeBridge';
 import { MidiLearnBar } from './components/MidiLearnBar';
 import { LfoWorkspace } from './components/LfoWorkspace';
 import { ChannelStripRack } from './components/ChannelStripRack';
+import { NativeStripRouter } from './components/NativeStripRouter';
 import { PluginScannerModal } from './components/PluginScannerModal';
 import { DragCableOverlay } from './components/DragCableOverlay';
+
+const STRIP_CC_STORAGE_KEY = 'lfolens.stripCcTargets.v1';
+
+const DEFAULT_STRIP_CC_TARGETS: StripCcTarget[] = [
+  { id: 'cc.1', name: 'Filter Cutoff', channel: 1, cc: 74, defaultValue: 0.5 },
+  { id: 'cc.2', name: 'Mod Wheel', channel: 1, cc: 1, defaultValue: 0.5 },
+  { id: 'cc.3', name: 'Resonance', channel: 1, cc: 71, defaultValue: 0.35 },
+  { id: 'cc.4', name: 'Env Attack', channel: 1, cc: 73, defaultValue: 0.25 },
+  { id: 'cc.5', name: 'Env Release', channel: 1, cc: 72, defaultValue: 0.45 },
+  { id: 'cc.6', name: 'FX Mix', channel: 1, cc: 91, defaultValue: 0.4 },
+];
+
+function loadSavedStripCcTargets(): StripCcTarget[] {
+  try {
+    const raw = window.localStorage.getItem(STRIP_CC_STORAGE_KEY);
+    if (!raw) return DEFAULT_STRIP_CC_TARGETS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_STRIP_CC_TARGETS;
+    const valid = parsed.filter(
+      (t): t is StripCcTarget =>
+        t &&
+        typeof t.id === 'string' &&
+        t.id.startsWith('cc.') &&
+        typeof t.name === 'string' &&
+        typeof t.channel === 'number' &&
+        typeof t.cc === 'number'
+    );
+    return valid.length > 0 ? valid.slice(0, 12) : DEFAULT_STRIP_CC_TARGETS;
+  } catch {
+    return DEFAULT_STRIP_CC_TARGETS;
+  }
+}
 
 const MidiLearnHeaderButton: React.FC = () => {
   const midi = useMidiLearn();
@@ -149,9 +177,31 @@ const MidiLearnHeaderButton: React.FC = () => {
   );
 };
 
-function createInitialSnapshot(isNativeHost: boolean): DesignSnapshot {
+function createInitialSnapshot(
+  isNativeHost: boolean,
+  isMidiFx: boolean,
+  initialCcTargets: StripCcTarget[]
+): DesignSnapshot {
+  const baseParams = createDefaultParams();
+  if (isNativeHost) {
+    for (const t of initialCcTargets) {
+      baseParams[t.id] = clamp(t.defaultValue, 0, 1);
+    }
+  }
+
+  const lfos = createInitialLfos(isNativeHost);
+  if (isNativeHost && isMidiFx && initialCcTargets.length > 0) {
+    // In Logic Pro MIDI FX mode, start LFO 1 targeting the first MIDI CC target (Filter Cutoff CC 74)
+    lfos[0] = {
+      ...lfos[0],
+      internalFunction: 'none',
+      targetParamId: initialCcTargets[0].id,
+      enabled: true,
+    };
+  }
+
   return {
-    lfos: createInitialLfos(isNativeHost),
+    lfos,
     crossMod: {
       enabled: false,
       sourceLfoId: 1,
@@ -160,7 +210,7 @@ function createInitialSnapshot(isNativeHost: boolean): DesignSnapshot {
       rateAmount: 0.55,
       depthAmount: 0.45,
     },
-    params: createDefaultParams(),
+    params: baseParams,
     pluginStates: isNativeHost
       ? []
       : INITIAL_PLUGINS.map((p) => ({
@@ -181,8 +231,13 @@ function createInitialSnapshot(isNativeHost: boolean): DesignSnapshot {
 
 export default function App() {
   const isNativeHost = useMemo(() => isNativeJuceHost(), []);
-  const nativeHostInfo = useMemo(() => getNativeHostInfo(), []);
-  const manufacturerLabel = (nativeHostInfo?.manufacturer || 'Daz Corp').toUpperCase();
+  const initialHostInfo = useMemo(() => getNativeHostInfo(), []);
+  const [isMidiFx, setIsMidiFx] = useState<boolean>(Boolean(initialHostInfo?.isMidiFx));
+  const manufacturerLabel = (initialHostInfo?.manufacturer || 'Daz Corp').toUpperCase();
+
+  const [stripCcTargets, setStripCcTargets] = useState<StripCcTarget[]>(() =>
+    isNativeHost ? loadSavedStripCcTargets() : []
+  );
 
   const {
     snapshot,
@@ -196,7 +251,7 @@ export default function App() {
     endGesture,
     undo,
     redo,
-  } = useDesignHistory(() => createInitialSnapshot(isNativeHost));
+  } = useDesignHistory(() => createInitialSnapshot(isNativeHost, isMidiFx, stripCcTargets));
 
   const {
     lfos,
@@ -212,85 +267,58 @@ export default function App() {
     lfoLensBypassed,
   } = snapshot;
 
-  // Real JUCE 8 hosted AU/VST3 state (used exclusively when isNativeHost === true)
-  const [nativePlugins, setNativePlugins] = useState<NativePluginSummary[]>([]);
-  const [activeHostedPlugin, setActiveHostedPlugin] = useState<NativeHostedPlugin | null>(null);
-  const [nativeScanning, setNativeScanning] = useState<boolean>(false);
-  const [nativeScanProgress, setNativeScanProgress] = useState<number>(0);
-  const [nativeScanCurrent, setNativeScanCurrent] = useState<string>('');
-  const [nativeLoadingPluginId, setNativeLoadingPluginId] = useState<string | null>(null);
   const [nativeHostBpm, setNativeHostBpm] = useState<number | null>(null);
-  const nativeParamTextsRef = useRef<Record<string, string>>({});
-  const latestParamsRef = useRef<Record<string, number>>(params);
-  latestParamsRef.current = params;
+  const [lastIncomingMidi, setLastIncomingMidi] = useState<NativeIncomingMidi | null>(null);
   const effectiveBpm = isNativeHost && nativeHostBpm !== null ? nativeHostBpm : bpm;
 
-  const activeHostedParamMetas: ParamMeta[] = useMemo(() => {
-    if (!isNativeHost || !activeHostedPlugin) return [];
-    return activeHostedPlugin.params.map((p) => {
-      const shortName = p.name.length > 14 ? `${p.name.slice(0, 13)}…` : p.name;
+  // Register native manual MIDI CC targets into ALL_PARAMS_MAP synchronously so render #1 has metadata
+  const stripCcParamMetas: ParamMeta[] = useMemo(() => {
+    if (!isNativeHost) return [];
+    const metas: ParamMeta[] = stripCcTargets.map((t) => {
+      const cleanName = t.name.trim() || `CC ${t.cc}`;
+      const shortName = cleanName.length > 14 ? `${cleanName.slice(0, 13)}…` : cleanName;
       return {
-        id: p.id,
-        pluginId: activeHostedPlugin.id,
-        pluginName: activeHostedPlugin.name,
-        name: p.name,
+        id: t.id,
+        pluginId: 'strip-cc',
+        pluginName: `MIDI Ch ${t.channel} · CC ${t.cc}`,
+        name: cleanName,
         shortName,
-        unit: p.label || '%',
-        defaultValue: clamp(p.defaultValue, 0, 1),
-        formatValue: (v: number) => {
-          const cached = nativeParamTextsRef.current[p.id];
-          const base = latestParamsRef.current[p.id] ?? p.value;
-          if (cached && Math.abs(v - base) < 0.004) {
-            return cached;
-          }
-          return `${Math.round(clamp(v, 0, 1) * 100)}%`;
-        },
+        unit: 'CC',
+        defaultValue: clamp(t.defaultValue, 0, 1),
+        formatValue: (v: number) => `${Math.round(clamp(v, 0, 1) * 127)}`,
       };
     });
-  }, [isNativeHost, activeHostedPlugin]);
+    clearDynamicHostedParams();
+    registerDynamicHostedParams(metas);
+    return metas;
+  }, [isNativeHost, stripCcTargets]);
 
-  // Keep dynamic hosted parameter registry synced with ALL_PARAMS_MAP
   useEffect(() => {
     if (!isNativeHost) return;
-    clearDynamicHostedParams();
-    if (activeHostedParamMetas.length > 0) {
-      registerDynamicHostedParams(activeHostedParamMetas);
+    audioEngine.setStripCcTargets(stripCcTargets);
+    try {
+      window.localStorage.setItem(STRIP_CC_STORAGE_KEY, JSON.stringify(stripCcTargets));
+    } catch {
+      // Ignore storage errors inside restricted WebViews
     }
+  }, [isNativeHost, stripCcTargets, stripCcParamMetas]);
+
+  useEffect(() => {
     return () => {
-      clearDynamicHostedParams();
+      if (isNativeHost) {
+        clearDynamicHostedParams();
+      }
     };
-  }, [isNativeHost, activeHostedParamMetas]);
+  }, [isNativeHost]);
 
   const plugins: PluginUnit[] = useMemo(() => {
-    if (isNativeHost) {
-      return nativePlugins.map((p, idx) => {
-        const isLoaded = activeHostedPlugin?.id === p.id;
-        const descParts = [p.manufacturer, p.format];
-        if (p.pluginCategory && p.pluginCategory !== 'Unknown') {
-          descParts.push(p.pluginCategory);
-        }
-        const fmt: 'AU' | 'VST3' = p.format === 'AU' ? 'AU' : 'VST3';
-        return {
-          id: p.id,
-          name: p.name,
-          modelCode: fmt,
-          category: p.category,
-          format: fmt,
-          slotIndex: idx + 1,
-          installed: isLoaded,
-          bypassed: isLoaded ? activeHostedPlugin.bypassed : false,
-          description: descParts.join(' · '),
-          params: isLoaded ? activeHostedParamMetas : [],
-        };
-      });
-    }
-
+    if (isNativeHost) return [];
     const stateMap = new Map(pluginStates.map((s) => [s.id, s]));
     return INITIAL_PLUGINS.map((p) => {
       const st = stateMap.get(p.id);
       return st ? { ...p, installed: st.installed, bypassed: st.bypassed } : p;
     });
-  }, [isNativeHost, nativePlugins, activeHostedPlugin, activeHostedParamMetas, pluginStates]);
+  }, [isNativeHost, pluginStates]);
 
   const [selectedLfoId, setSelectedLfoId] = useState<number>(1);
   const [learnLfoId, setLearnLfoId] = useState<number | null>(null);
@@ -302,90 +330,33 @@ export default function App() {
     setFeedbackNotice(msg);
   }, []);
 
-  const syncLoadedHostedPlugin = useCallback(
-    (hosted: NativeHostedPlugin | null, clearStaleTargets: boolean) => {
-      nativeParamTextsRef.current = {};
-      if (hosted) {
-        for (const p of hosted.params) {
-          nativeParamTextsRef.current[p.id] = p.text;
-        }
-      }
-      setActiveHostedPlugin(hosted);
-
-      commit(
-        hosted ? `Load ${hosted.name}` : 'Unload Hosted Plugin',
-        (prev) => {
-          const nextParams: Record<string, number> = {};
-          for (const [k, v] of Object.entries(prev.params)) {
-            if (!k.startsWith('hosted.')) {
-              nextParams[k] = v;
-            }
-          }
-          if (hosted) {
-            for (const p of hosted.params) {
-              nextParams[p.id] = clamp(p.value, 0, 1);
-            }
-          }
-          const nextLfos = clearStaleTargets
-            ? prev.lfos.map((slot) =>
-                slot.targetParamId?.startsWith('hosted.')
-                  ? { ...slot, targetParamId: null }
-                  : slot
-              )
-            : prev.lfos;
-          return {
-            ...prev,
-            params: nextParams,
-            lfos: nextLfos,
-          };
-        },
-        hosted ? `native:load:${hosted.id}` : 'native:unload'
-      );
-    },
-    [commit]
-  );
-
-  // Native JUCE 8 handshake, plugin scan subscription, and DAW telemetry subscription
+  // Native JUCE 8 handshake & DAW telemetry subscription (zero plugin scanning!)
   useEffect(() => {
     if (!isNativeHost) return;
     let cancelled = false;
-
-    const unsubScan = subscribeNativeScanProgress((progress) => {
-      if (cancelled) return;
-      setNativeScanning(progress.scanning);
-      setNativeScanProgress(progress.progress);
-      setNativeScanCurrent(progress.currentPlugin || '');
-      if (Array.isArray(progress.plugins)) {
-        setNativePlugins(progress.plugins);
-      }
-    });
 
     const unsubTelemetry = subscribeNativeTelemetry((t) => {
       if (cancelled) return;
       audioEngine.applyNativeTelemetry(t);
       if (t.bpm >= 40 && t.bpm <= 240) {
         const rounded = Math.round(t.bpm * 10) / 10;
-        setNativeHostBpm((prev) => (prev === null || Math.abs(prev - rounded) >= 0.5 ? rounded : prev));
+        setNativeHostBpm((prev) =>
+          prev === null || Math.abs(prev - rounded) >= 0.5 ? rounded : prev
+        );
+      }
+      if (t.incomingMidi) {
+        setLastIncomingMidi(t.incomingMidi);
       }
     });
 
     nativeReady()
       .then((res) => {
         if (cancelled) return;
-        const discovered = Array.isArray(res.plugins) ? res.plugins : [];
-        setNativePlugins(discovered);
-        setNativeScanning(Boolean(res.scanning));
+        if (res.hostInfo && typeof res.hostInfo.isMidiFx === 'boolean') {
+          setIsMidiFx(res.hostInfo.isMidiFx);
+        }
         if (res.bpm >= 40 && res.bpm <= 240) {
           setNativeHostBpm(Math.round(res.bpm * 10) / 10);
-        }
-        if (res.activePlugin) {
-          syncLoadedHostedPlugin(res.activePlugin, false);
-        }
-        if (discovered.length === 0 && !res.scanning) {
-          setNativeScanning(true);
-          void nativeStartScan(false).catch(() => {
-            if (!cancelled) setNativeScanning(false);
-          });
         }
       })
       .catch(() => {
@@ -394,10 +365,9 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      unsubScan();
       unsubTelemetry();
     };
-  }, [isNativeHost, syncLoadedHostedPlugin]);
+  }, [isNativeHost]);
 
   // Sync internal Filter/Gate/Pan/Mix/Output configuration to native JUCE DSP
   useEffect(() => {
@@ -511,6 +481,68 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
 
+  const handleAddStripCcTarget = useCallback(() => {
+    setStripCcTargets((prev) => {
+      if (prev.length >= 12) return prev;
+      const usedCcs = new Set(prev.map((t) => t.cc));
+      let nextCc = 20;
+      while (usedCcs.has(nextCc) && nextCc < 119) nextCc++;
+      const nextNum = prev.length + 1;
+      const newId = `cc.${Date.now().toString(36)}`;
+      const nextTarget: StripCcTarget = {
+        id: newId,
+        name: `Strip Param ${nextNum}`,
+        channel: 1,
+        cc: nextCc,
+        defaultValue: 0.5,
+      };
+      commit(
+        `Add ${nextTarget.name}`,
+        (snap) => ({
+          ...snap,
+          params: { ...snap.params, [newId]: 0.5 },
+        }),
+        `strip:add:${newId}`
+      );
+      return [...prev, nextTarget];
+    });
+  }, [commit]);
+
+  const handleRemoveStripCcTarget = useCallback(
+    (targetId: string) => {
+      setStripCcTargets((prev) => {
+        if (prev.length <= 1) return prev;
+        return prev.filter((t) => t.id !== targetId);
+      });
+      commit('Remove Strip Parameter Target', (prev) => ({
+        ...prev,
+        lfos: prev.lfos.map((slot) =>
+          slot.targetParamId === targetId ? { ...slot, targetParamId: null } : slot
+        ),
+      }));
+    },
+    [commit]
+  );
+
+  const handleUpdateStripCcTarget = useCallback(
+    (targetId: string, patch: Partial<Omit<StripCcTarget, 'id'>>) => {
+      setStripCcTargets((prev) =>
+        prev.map((t) => (t.id === targetId ? { ...t, ...patch } : t))
+      );
+    },
+    []
+  );
+
+  const handleTriggerCcPulse = useCallback(
+    (target: StripCcTarget) => {
+      void nativeTriggerCcPulse(target.channel, target.cc).catch(() => {});
+      showNotice(
+        `Sending isolated MIDI Learn pulse on Ch ${target.channel} · CC ${target.cc} (${target.name})`
+      );
+    },
+    [showNotice]
+  );
+
   const handleParamChange = useCallback(
     (id: string, value: number) => {
       const meta = ALL_PARAMS_MAP[id];
@@ -524,20 +556,14 @@ export default function App() {
         `param:${id}`
       );
       audioEngine.setParam(id, value);
-      if (isNativeHost && id.startsWith('hosted.')) {
-        const idx = Number(id.slice(7));
-        if (Number.isInteger(idx) && idx >= 0) {
-          void nativeSetHostedParam(idx, value)
-            .then((res) => {
-              if (res?.text) {
-                nativeParamTextsRef.current[id] = res.text;
-              }
-            })
-            .catch(() => {});
+      if (isNativeHost && id.startsWith('cc.')) {
+        const target = stripCcTargets.find((t) => t.id === id);
+        if (target) {
+          void nativeSetManualCc(target.channel, target.cc, value).catch(() => {});
         }
       }
     },
-    [commit, isNativeHost]
+    [commit, isNativeHost, stripCcTargets]
   );
 
   const handleUpdateLfo = useCallback(
@@ -632,7 +658,7 @@ export default function App() {
       }));
       setSelectedLfoId(lfoId);
       if (meta) {
-        showNotice(`LFO 0${lfoId} linked → ${meta.pluginName}: ${meta.name}`);
+        showNotice(`LFO 0${lfoId} linked → ${meta.name} (${meta.pluginName})`);
       }
     },
     [commit, showNotice]
@@ -808,7 +834,6 @@ export default function App() {
         return;
       }
 
-      // Internal module or external Channel Strip Instrument / FX parameter
       if (ALL_PARAMS_MAP[controlId]) {
         const meta = ALL_PARAMS_MAP[controlId];
         commit(
@@ -820,21 +845,15 @@ export default function App() {
           `midi:${controlId}`
         );
         audioEngine.setParam(controlId, clamped);
-        if (isNativeHost && controlId.startsWith('hosted.')) {
-          const idx = Number(controlId.slice(7));
-          if (Number.isInteger(idx) && idx >= 0) {
-            void nativeSetHostedParam(idx, clamped)
-              .then((res) => {
-                if (res?.text) {
-                  nativeParamTextsRef.current[controlId] = res.text;
-                }
-              })
-              .catch(() => {});
+        if (isNativeHost && controlId.startsWith('cc.')) {
+          const target = stripCcTargets.find((t) => t.id === controlId);
+          if (target) {
+            void nativeSetManualCc(target.channel, target.cc, clamped).catch(() => {});
           }
         }
       }
     },
-    [commit, isNativeHost]
+    [commit, isNativeHost, stripCcTargets]
   );
 
   const handleToggleLearn = useCallback((lfoId: number) => {
@@ -937,69 +956,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [learnLfoId]);
 
-  const handleSelectNativePlugin = useCallback(
-    async (pluginId: string) => {
-      if (!isNativeHost) return;
-      if (!pluginId) {
-        try {
-          await nativeUnloadPlugin();
-          syncLoadedHostedPlugin(null, true);
-          showNotice('Unloaded hosted plugin');
-        } catch (err) {
-          showNotice(err instanceof Error ? err.message : 'Failed to unload plugin');
-        }
-        return;
-      }
-
-      setNativeLoadingPluginId(pluginId);
-      try {
-        const res = await nativeLoadPlugin(pluginId);
-        if (res.activePlugin) {
-          syncLoadedHostedPlugin(res.activePlugin, true);
-          showNotice(
-            `Loaded ${res.activePlugin.name} (${res.activePlugin.params.length} parameters)`
-          );
-        } else {
-          showNotice('Could not instantiate selected plugin');
-        }
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : 'Failed to load plugin');
-      } finally {
-        setNativeLoadingPluginId(null);
-      }
-    },
-    [isNativeHost, syncLoadedHostedPlugin, showNotice]
-  );
-
-  const handleOpenHostedEditor = useCallback(() => {
-    if (!isNativeHost || !activeHostedPlugin) return;
-    void nativeOpenPluginEditor().catch((err) => {
-      showNotice(err instanceof Error ? err.message : 'Could not open plugin window');
-    });
-  }, [isNativeHost, activeHostedPlugin, showNotice]);
-
-  const handleTriggerNativeScan = useCallback(
-    (forceRescan: boolean) => {
-      if (!isNativeHost) return;
-      setNativeScanning(true);
-      setNativeScanProgress(0);
-      void nativeStartScan(forceRescan).catch((err) => {
-        setNativeScanning(false);
-        showNotice(err instanceof Error ? err.message : 'Plugin scan failed');
-      });
-    },
-    [isNativeHost, showNotice]
-  );
-
   const handleTogglePluginBypass = useCallback(
     (pluginId: string) => {
-      if (isNativeHost) {
-        if (!activeHostedPlugin || activeHostedPlugin.id !== pluginId) return;
-        const nextBypass = !activeHostedPlugin.bypassed;
-        setActiveHostedPlugin((prev) => (prev ? { ...prev, bypassed: nextBypass } : null));
-        void nativeSetBypass(nextBypass).catch(() => {});
-        return;
-      }
       const found = plugins.find((p) => p.id === pluginId);
       const label = found
         ? `${found.bypassed ? 'Engage' : 'Bypass'} ${found.name}`
@@ -1011,15 +969,11 @@ export default function App() {
         ),
       }));
     },
-    [isNativeHost, activeHostedPlugin, commit, plugins]
+    [commit, plugins]
   );
 
   const handleInstallPlugin = useCallback(
     (pluginId: string) => {
-      if (isNativeHost) {
-        void handleSelectNativePlugin(pluginId);
-        return;
-      }
       const found = plugins.find((p) => p.id === pluginId);
       commit(found ? `Insert ${found.name}` : 'Insert Strip Plugin', (prev) => ({
         ...prev,
@@ -1029,7 +983,7 @@ export default function App() {
       }));
       if (found) showNotice(`Inserted ${found.name} on Channel Strip Slot 0${found.slotIndex}`);
     },
-    [isNativeHost, handleSelectNativePlugin, commit, plugins, showNotice]
+    [commit, plugins, showNotice]
   );
 
   return (
@@ -1038,172 +992,179 @@ export default function App() {
       onNotice={showNotice}
       onEnterMidiLearn={() => setLearnLfoId(null)}
     >
-    <div className="min-h-screen bg-[#0a0b0e] text-[#e5e8ee] px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto flex max-w-[1320px] flex-col gap-5">
-        {/* MAIN 1970s HI-FI STEREO PLUGIN CHASSIS */}
-        <main className="relative flex overflow-hidden rounded-[8px] border border-[#3e434e] shadow-[0_30px_80px_rgba(0,0,0,0.85)]">
-          {/* Left Smoked Walnut Side Panel */}
-          <div className="walnut-cheek hidden w-3.5 shrink-0 xl:block" aria-hidden="true" />
+      <div className="min-h-screen bg-[#0a0b0e] text-[#e5e8ee] px-3 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto flex max-w-[1320px] flex-col gap-5">
+          {/* MAIN 1970s HI-FI STEREO PLUGIN CHASSIS */}
+          <main className="relative flex overflow-hidden rounded-[8px] border border-[#3e434e] shadow-[0_30px_80px_rgba(0,0,0,0.85)]">
+            {/* Left Smoked Walnut Side Panel */}
+            <div className="walnut-cheek hidden w-3.5 shrink-0 xl:block" aria-hidden="true" />
 
-          {/* Matte Black Anodized Faceplate Core */}
-          <div className="chassis-matte-black relative flex-1">
-            {/* Corner Machined Silver Rack Fasteners */}
-            <div className="rack-screw pointer-events-none absolute left-2.5 top-2.5 z-10 h-2.5 w-2.5 rounded-full" />
-            <div className="rack-screw pointer-events-none absolute right-2.5 top-2.5 z-10 h-2.5 w-2.5 rounded-full" />
-            <div className="rack-screw pointer-events-none absolute bottom-2.5 left-2.5 z-10 h-2.5 w-2.5 rounded-full" />
-            <div className="rack-screw pointer-events-none absolute bottom-2.5 right-2.5 z-10 h-2.5 w-2.5 rounded-full" />
+            {/* Matte Black Anodized Faceplate Core */}
+            <div className="chassis-matte-black relative flex-1">
+              {/* Corner Machined Silver Rack Fasteners */}
+              <div className="rack-screw pointer-events-none absolute left-2.5 top-2.5 z-10 h-2.5 w-2.5 rounded-full" />
+              <div className="rack-screw pointer-events-none absolute right-2.5 top-2.5 z-10 h-2.5 w-2.5 rounded-full" />
+              <div className="rack-screw pointer-events-none absolute bottom-2.5 left-2.5 z-10 h-2.5 w-2.5 rounded-full" />
+              <div className="rack-screw pointer-events-none absolute bottom-2.5 right-2.5 z-10 h-2.5 w-2.5 rounded-full" />
 
-            {/* TOP BRUSHED STAINLESS STEEL HI-FI CONTROL PANEL */}
-            <header className="brushed-steel-panel relative flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#090b0e] px-5 py-3.5 text-[#101318] sm:px-7">
-              <div className="flex items-baseline gap-3 whitespace-nowrap shrink-0">
-                <h1 className="steel-engraved text-xl font-bold tracking-[0.17em] text-[#0d1015]">
-                  LFO LENS
-                </h1>
-                <span className="steel-engraved font-mono text-[11px] font-semibold tracking-[0.12em] text-[#282e38]">
-                  VST3 · AU · {manufacturerLabel}
-                </span>
-              </div>
-
-              {/* Top-Right MIDI Learn & MIDI IN Activity Lamp */}
-              <div className="flex items-center shrink-0">
-                <MidiLearnHeaderButton />
-              </div>
-            </header>
-
-            {/* GLOBAL MIDI LEARN CONTROL BAR (SHOWN WHEN MIDI LEARN IS ACTIVE) */}
-            <MidiLearnBar />
-
-            {/* ACTIVE LEARN MODE OR ROUTING / HISTORY CONFIRMATION STRIP */}
-            {(learnLfoId !== null || feedbackNotice) && (
-              <div
-                className={`flex items-center justify-between gap-3 border-b px-6 py-2 text-xs ${
-                  learnLfoId !== null
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
-                    : 'border-white/[0.08] bg-[#181b22] text-[#d6dbe3]'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {learnLfoId !== null && <Radio className="h-3.5 w-3.5 text-amber-400" />}
-                  <span>
-                    {learnLfoId !== null
-                      ? `Learn Armed for LFO 0${learnLfoId} — click or turn any knob on the Instrument, selected Chain FX, or active internal module.`
-                      : feedbackNotice}
+              {/* TOP BRUSHED STAINLESS STEEL HI-FI CONTROL PANEL */}
+              <header className="brushed-steel-panel relative flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#090b0e] px-5 py-3.5 text-[#101318] sm:px-7">
+                <div className="flex items-baseline gap-3 whitespace-nowrap shrink-0">
+                  <h1 className="steel-engraved text-xl font-bold tracking-[0.17em] text-[#0d1015]">
+                    {isMidiFx ? 'LFO LENS MIDI' : 'LFO LENS'}
+                  </h1>
+                  <span className="steel-engraved font-mono text-[11px] font-semibold tracking-[0.12em] text-[#282e38]">
+                    {isMidiFx ? `AU MIDI FX · ${manufacturerLabel}` : `VST3 · AU · ${manufacturerLabel}`}
                   </span>
                 </div>
-                {learnLfoId !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setLearnLfoId(null)}
-                    className="flex items-center gap-1 rounded-[2px] border border-amber-400/40 px-2 py-0.5 font-mono text-[10px] hover:bg-amber-400/15"
-                  >
-                    <X className="h-3 w-3" />
-                    <span>CANCEL</span>
-                  </button>
-                )}
+
+                {/* Top-Right MIDI Learn & MIDI IN Activity Lamp */}
+                <div className="flex items-center shrink-0">
+                  <MidiLearnHeaderButton />
+                </div>
+              </header>
+
+              {/* GLOBAL MIDI LEARN CONTROL BAR (SHOWN WHEN MIDI LEARN IS ACTIVE) */}
+              <MidiLearnBar />
+
+              {/* ACTIVE LEARN MODE OR ROUTING / HISTORY CONFIRMATION STRIP */}
+              {(learnLfoId !== null || feedbackNotice) && (
+                <div
+                  className={`flex items-center justify-between gap-3 border-b px-6 py-2 text-xs ${
+                    learnLfoId !== null
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                      : 'border-white/[0.08] bg-[#181b22] text-[#d6dbe3]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {learnLfoId !== null && <Radio className="h-3.5 w-3.5 text-amber-400" />}
+                    <span>
+                      {learnLfoId !== null
+                        ? `Learn Armed for LFO 0${learnLfoId} — click or turn any knob on a Strip Parameter Target or active internal module.`
+                        : feedbackNotice}
+                    </span>
+                  </div>
+                  {learnLfoId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setLearnLfoId(null)}
+                      className="flex items-center gap-1 rounded-[2px] border border-amber-400/40 px-2 py-0.5 font-mono text-[10px] hover:bg-amber-400/15"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>CANCEL</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* FACEPLATE BODY */}
+              <div className="p-5 sm:p-6">
+                <LfoWorkspace
+                  lfos={lfos}
+                  crossMod={crossMod}
+                  selectedLfoId={selectedLfoId}
+                  bpm={effectiveBpm}
+                  params={params}
+                  filterMode={filterMode}
+                  masterVolume={masterVolume}
+                  wetDryMix={wetDryMix}
+                  modDepthMultiplier={modDepthMultiplier}
+                  lfoLensBypassed={lfoLensBypassed}
+                  learnLfoId={learnLfoId}
+                  draggingLfoId={dragState?.lfoId ?? null}
+                  hoveredParamId={dragState?.hoveredParamId ?? null}
+                  onSelectLfo={setSelectedLfoId}
+                  onUpdateLfo={handleUpdateLfo}
+                  onUpdateCrossMod={handleUpdateCrossMod}
+                  onSetInternalFunction={handleSetInternalFunction}
+                  onToggleLearn={handleToggleLearn}
+                  onStartDragMod={handleStartDragMod}
+                  onParamChange={handleParamChange}
+                  onFilterModeChange={handleFilterModeChange}
+                  onMasterVolumeChange={handleMasterVolumeChange}
+                  onWetDryMixChange={handleWetDryMixChange}
+                  onModDepthMultiplierChange={handleModDepthMultiplierChange}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  nextUndoLabel={nextUndoLabel}
+                  nextRedoLabel={nextRedoLabel}
+                  onUndo={undo}
+                  onRedo={redo}
+                  onLearnCapture={handleLearnCapture}
+                  onClearModulation={handleClearModulation}
+                  onBeginGesture={beginGesture}
+                  onEndGesture={endGesture}
+                  onNotice={showNotice}
+                />
               </div>
-            )}
-
-            {/* FACEPLATE BODY: OPTICAL LENS AT TOP, ENVELOPE + CALIBRATION, THEN LFO TABS */}
-            <div className="p-5 sm:p-6">
-              <LfoWorkspace
-                lfos={lfos}
-                crossMod={crossMod}
-                selectedLfoId={selectedLfoId}
-                bpm={effectiveBpm}
-                params={params}
-                filterMode={filterMode}
-                masterVolume={masterVolume}
-                wetDryMix={wetDryMix}
-                modDepthMultiplier={modDepthMultiplier}
-                lfoLensBypassed={lfoLensBypassed}
-                learnLfoId={learnLfoId}
-                draggingLfoId={dragState?.lfoId ?? null}
-                hoveredParamId={dragState?.hoveredParamId ?? null}
-                onSelectLfo={setSelectedLfoId}
-                onUpdateLfo={handleUpdateLfo}
-                onUpdateCrossMod={handleUpdateCrossMod}
-                onSetInternalFunction={handleSetInternalFunction}
-                onToggleLearn={handleToggleLearn}
-                onStartDragMod={handleStartDragMod}
-                onParamChange={handleParamChange}
-                onFilterModeChange={handleFilterModeChange}
-                onMasterVolumeChange={handleMasterVolumeChange}
-                onWetDryMixChange={handleWetDryMixChange}
-                onModDepthMultiplierChange={handleModDepthMultiplierChange}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                nextUndoLabel={nextUndoLabel}
-                nextRedoLabel={nextRedoLabel}
-                onUndo={undo}
-                onRedo={redo}
-                onLearnCapture={handleLearnCapture}
-                onClearModulation={handleClearModulation}
-                onBeginGesture={beginGesture}
-                onEndGesture={endGesture}
-                onNotice={showNotice}
-              />
             </div>
-          </div>
 
-          {/* Right Smoked Walnut Side Panel */}
-          <div className="walnut-cheek hidden w-3.5 shrink-0 xl:block" aria-hidden="true" />
-        </main>
+            {/* Right Smoked Walnut Side Panel */}
+            <div className="walnut-cheek hidden w-3.5 shrink-0 xl:block" aria-hidden="true" />
+          </main>
 
-        {/* UNIFIED INSTRUMENT / FX SELECTOR PANEL */}
-        <ChannelStripRack
-          plugins={plugins}
-          params={params}
-          lfos={lfos}
-          selectedLfoId={selectedLfoId}
-          pattern={pattern}
-          isDraggingMod={dragState !== null}
-          hoveredParamId={dragState?.hoveredParamId ?? null}
-          learnActive={learnLfoId !== null}
-          isNativeHost={isNativeHost}
-          isScanning={nativeScanning}
-          scanProgress={nativeScanProgress}
-          loadingPluginId={nativeLoadingPluginId}
-          activeHostedHasEditor={Boolean(activeHostedPlugin?.hasEditor)}
-          onParamChange={handleParamChange}
-          onAssignLfoTarget={handleAssignLfoTarget}
-          onTogglePluginBypass={handleTogglePluginBypass}
-          onInstallPlugin={handleInstallPlugin}
-          onSelectNativePlugin={(id) => {
-            void handleSelectNativePlugin(id);
-          }}
-          onOpenHostedEditor={handleOpenHostedEditor}
-          onTriggerNativeScan={handleTriggerNativeScan}
-          onPatternChange={handlePatternChange}
-          onTriggerChord={(idx) => audioEngine.triggerManualChord(idx)}
-          onLearnCapture={handleLearnCapture}
-          onClearModulation={handleClearModulation}
-          onOpenScanner={() => setScannerOpen(true)}
-          onBeginGesture={beginGesture}
-          onEndGesture={endGesture}
-        />
+          {/* BOTTOM PANEL: NATIVE MANUAL MIDI CC PARAMETER ROUTER OR BROWSER PREVIEW RACK */}
+          {isNativeHost ? (
+            <NativeStripRouter
+              targets={stripCcTargets}
+              params={params}
+              lfos={lfos}
+              selectedLfoId={selectedLfoId}
+              isMidiFx={isMidiFx}
+              isDraggingMod={dragState !== null}
+              hoveredParamId={dragState?.hoveredParamId ?? null}
+              learnActive={learnLfoId !== null}
+              lastIncomingMidi={lastIncomingMidi}
+              onAddTarget={handleAddStripCcTarget}
+              onRemoveTarget={handleRemoveStripCcTarget}
+              onUpdateTarget={handleUpdateStripCcTarget}
+              onTriggerPulse={handleTriggerCcPulse}
+              onParamChange={handleParamChange}
+              onAssignLfoTarget={handleAssignLfoTarget}
+              onLearnCapture={handleLearnCapture}
+              onClearModulation={handleClearModulation}
+              onBeginGesture={beginGesture}
+              onEndGesture={endGesture}
+            />
+          ) : (
+            <ChannelStripRack
+              plugins={plugins}
+              params={params}
+              lfos={lfos}
+              selectedLfoId={selectedLfoId}
+              pattern={pattern}
+              isDraggingMod={dragState !== null}
+              hoveredParamId={dragState?.hoveredParamId ?? null}
+              learnActive={learnLfoId !== null}
+              onParamChange={handleParamChange}
+              onAssignLfoTarget={handleAssignLfoTarget}
+              onTogglePluginBypass={handleTogglePluginBypass}
+              onInstallPlugin={handleInstallPlugin}
+              onPatternChange={handlePatternChange}
+              onTriggerChord={(idx) => audioEngine.triggerManualChord(idx)}
+              onLearnCapture={handleLearnCapture}
+              onClearModulation={handleClearModulation}
+              onOpenScanner={() => setScannerOpen(true)}
+              onBeginGesture={beginGesture}
+              onEndGesture={endGesture}
+            />
+          )}
+        </div>
+
+        <DragCableOverlay dragState={dragState} />
+
+        {!isNativeHost && (
+          <PluginScannerModal
+            open={scannerOpen}
+            plugins={plugins}
+            lfos={lfos}
+            params={params}
+            onClose={() => setScannerOpen(false)}
+            onAssignLfo={(lfoId, paramId) => handleAssignLfoTarget(lfoId, paramId)}
+            onInstallPlugin={handleInstallPlugin}
+          />
+        )}
       </div>
-
-      <DragCableOverlay dragState={dragState} />
-
-      <PluginScannerModal
-        open={scannerOpen}
-        plugins={plugins}
-        lfos={lfos}
-        params={params}
-        isNativeHost={isNativeHost}
-        nativeScanning={nativeScanning}
-        nativeScanProgress={nativeScanProgress}
-        nativeScanCurrent={nativeScanCurrent}
-        loadingPluginId={nativeLoadingPluginId}
-        onClose={() => setScannerOpen(false)}
-        onAssignLfo={(lfoId, paramId) => handleAssignLfoTarget(lfoId, paramId)}
-        onInstallPlugin={handleInstallPlugin}
-        onTriggerNativeScan={handleTriggerNativeScan}
-        onLoadNativePlugin={(id) => {
-          void handleSelectNativePlugin(id);
-        }}
-      />
-    </div>
     </MidiLearnProvider>
   );
 }

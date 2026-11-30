@@ -91,6 +91,7 @@ else()
     set(LFO_LENS_FORMATS VST3 Standalone)
 endif()
 
+# Primary Audio FX + MIDI CC Out plugin (AU + VST3)
 juce_add_plugin(LFOLens
     COMPANY_NAME "Daz Corp"
     BUNDLE_ID "com.dazcorp.lfolens"
@@ -120,12 +121,11 @@ target_sources(LFOLens
 
 target_compile_definitions(LFOLens
     PUBLIC
+        LFOLENS_MIDI_FX=0
         JUCE_WEB_BROWSER=1
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
-        JUCE_PLUGINHOST_VST3=1
-        $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Windows>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
 )
 
@@ -139,3 +139,51 @@ target_link_libraries(LFOLens
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags
 )
+
+# Companion macOS AU MIDI Effect (aumi) for Logic Pro MIDI FX slots above any Software Instrument
+if(APPLE)
+    juce_add_plugin(LFOLensMidiFX
+        COMPANY_NAME "Daz Corp"
+        BUNDLE_ID "com.dazcorp.lfolens.midifx"
+        IS_SYNTH FALSE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT TRUE
+        IS_MIDI_EFFECT TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        PLUGIN_MANUFACTURER_CODE DazC
+        PLUGIN_CODE LflM
+        FORMATS AU
+        PRODUCT_NAME "LFO Lens MIDI"
+        NEEDS_WEB_BROWSER TRUE
+        AU_MAIN_TYPE kAudioUnitType_MIDIProcessor
+    )
+
+    target_sources(LFOLensMidiFX
+        PRIVATE
+            native/PluginProcessor.h
+            native/PluginProcessor.cpp
+            native/PluginEditor.h
+            native/PluginEditor.cpp
+    )
+
+    target_compile_definitions(LFOLensMidiFX
+        PUBLIC
+            LFOLENS_MIDI_FX=1
+            JUCE_WEB_BROWSER=1
+            JUCE_USE_CURL=0
+            JUCE_VST3_CAN_REPLACE_VST2=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+    )
+
+    target_link_libraries(LFOLensMidiFX
+        PRIVATE
+            LFOLensWebAssets
+            juce::juce_audio_utils
+            juce::juce_dsp
+            juce::juce_gui_extra
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags
+    )
+endif()
