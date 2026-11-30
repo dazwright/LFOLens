@@ -417,6 +417,23 @@ for (let i = 1; i <= 6; i++) {
   };
 }
 
+const dynamicHostedParamIds = new Set<string>();
+
+export function clearDynamicHostedParams(): void {
+  for (const id of dynamicHostedParamIds) {
+    delete ALL_PARAMS_MAP[id];
+  }
+  dynamicHostedParamIds.clear();
+}
+
+export function registerDynamicHostedParams(metas: ParamMeta[]): void {
+  clearDynamicHostedParams();
+  for (const meta of metas) {
+    ALL_PARAMS_MAP[meta.id] = meta;
+    dynamicHostedParamIds.add(meta.id);
+  }
+}
+
 export function createDefaultParams(): Record<string, number> {
   const map: Record<string, number> = {};
   Object.values(ALL_PARAMS_MAP).forEach((p) => {
@@ -434,7 +451,7 @@ export const LFO_ACCENTS: Record<number, string> = {
   6: '#C792CB', // Soft Studio Violet
 };
 
-export function createInitialLfos(): LfoSlot[] {
+export function createInitialLfos(isNativeHost = false): LfoSlot[] {
   return [
     {
       id: 1,
@@ -452,8 +469,8 @@ export function createInitialLfos(): LfoSlot[] {
       decay: 0.32,
       sustain: 0.85,
       envRetrig: true,
-      internalFunction: 'none',
-      targetParamId: 'synth.tone',
+      internalFunction: isNativeHost ? 'filter' : 'none',
+      targetParamId: isNativeHost ? 'lens.filter.cutoff' : 'synth.tone',
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
       warpNodes: [],
       morphTarget: createDefaultMorphTarget(1),
@@ -473,7 +490,7 @@ export function createInitialLfos(): LfoSlot[] {
     {
       id: 2,
       label: 'LFO 2',
-      enabled: true,
+      enabled: !isNativeHost,
       waveform: 'triangle',
       rateHz: 0.4,
       syncMode: true,
@@ -487,7 +504,7 @@ export function createInitialLfos(): LfoSlot[] {
       sustain: 0.9,
       envRetrig: true,
       internalFunction: 'none',
-      targetParamId: 'echo.mix',
+      targetParamId: isNativeHost ? null : 'echo.mix',
       customNodes: DEFAULT_CUSTOM_NODES.map((p) => ({ ...p })),
       warpNodes: [],
       morphTarget: createDefaultMorphTarget(2),

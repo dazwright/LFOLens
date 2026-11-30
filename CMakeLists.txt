@@ -92,15 +92,15 @@ else()
 endif()
 
 juce_add_plugin(LFOLens
-    COMPANY_NAME "LFO Lens Audio"
-    BUNDLE_ID "com.lfolens.audio.lfolens"
+    COMPANY_NAME "Daz Corp"
+    BUNDLE_ID "com.dazcorp.lfolens"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
-    PLUGIN_MANUFACTURER_CODE Lfln
+    PLUGIN_MANUFACTURER_CODE DazC
     PLUGIN_CODE Lfl1
     FORMATS ${LFO_LENS_FORMATS}
     PRODUCT_NAME "LFO Lens"
@@ -124,6 +124,8 @@ target_compile_definitions(LFOLens
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_PLUGINHOST_VST3=1
+        $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Windows>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
 )
 
@@ -131,6 +133,7 @@ target_link_libraries(LFOLens
     PRIVATE
         LFOLensWebAssets
         juce::juce_audio_utils
+        juce::juce_dsp
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags

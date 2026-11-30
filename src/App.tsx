@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cable, Radio, X } from 'lucide-react';
 import type {
   CrossModRouting,
@@ -11,17 +11,20 @@ import type {
   FilterMode,
   InternalFunctionType,
   LfoSlot,
+  ParamMeta,
   PlayPattern,
   PluginUnit,
 } from './types/plugin';
 import {
   ALL_PARAMS_MAP,
+  clearDynamicHostedParams,
   createDefaultParams,
   createInitialLfos,
   FACTORY_PRESETS,
   inferInternalFunctionFromParam,
   INITIAL_PLUGINS,
   INTERNAL_FUNCTION_DEFAULT_PARAM,
+  registerDynamicHostedParams,
 } from './data/stripPlugins';
 import { audioEngine } from './engine/AudioEngine';
 import { useDesignHistory, type DesignSnapshot } from './hooks/useDesignHistory';
@@ -32,6 +35,22 @@ import {
 } from './context/MidiLearnContext';
 import { normToFreeRateHz, normToSyncDivision } from './utils/lfo';
 import { clamp } from './utils/math';
+import {
+  getNativeHostInfo,
+  isNativeJuceHost,
+  nativeLoadPlugin,
+  nativeOpenPluginEditor,
+  nativeReady,
+  nativeSetBypass,
+  nativeSetDspConfig,
+  nativeSetHostedParam,
+  nativeStartScan,
+  nativeUnloadPlugin,
+  subscribeNativeScanProgress,
+  subscribeNativeTelemetry,
+  type NativeHostedPlugin,
+  type NativePluginSummary,
+} from './bridge/nativeBridge';
 import { MidiLearnBar } from './components/MidiLearnBar';
 import { LfoWorkspace } from './components/LfoWorkspace';
 import { ChannelStripRack } from './components/ChannelStripRack';
@@ -130,9 +149,9 @@ const MidiLearnHeaderButton: React.FC = () => {
   );
 };
 
-function createInitialSnapshot(): DesignSnapshot {
+function createInitialSnapshot(isNativeHost: boolean): DesignSnapshot {
   return {
-    lfos: createInitialLfos(),
+    lfos: createInitialLfos(isNativeHost),
     crossMod: {
       enabled: false,
       sourceLfoId: 1,
@@ -142,11 +161,13 @@ function createInitialSnapshot(): DesignSnapshot {
       depthAmount: 0.45,
     },
     params: createDefaultParams(),
-    pluginStates: INITIAL_PLUGINS.map((p) => ({
-      id: p.id,
-      installed: p.installed,
-      bypassed: p.bypassed,
-    })),
+    pluginStates: isNativeHost
+      ? []
+      : INITIAL_PLUGINS.map((p) => ({
+          id: p.id,
+          installed: p.installed,
+          bypassed: p.bypassed,
+        })),
     bpm: 108,
     filterMode: 'lowpass',
     pattern: 'chords',
@@ -159,6 +180,10 @@ function createInitialSnapshot(): DesignSnapshot {
 }
 
 export default function App() {
+  const isNativeHost = useMemo(() => isNativeJuceHost(), []);
+  const nativeHostInfo = useMemo(() => getNativeHostInfo(), []);
+  const manufacturerLabel = (nativeHostInfo?.manufacturer || 'Daz Corp').toUpperCase();
+
   const {
     snapshot,
     canUndo,
@@ -171,7 +196,7 @@ export default function App() {
     endGesture,
     undo,
     redo,
-  } = useDesignHistory(createInitialSnapshot);
+  } = useDesignHistory(() => createInitialSnapshot(isNativeHost));
 
   const {
     lfos,
@@ -187,19 +212,217 @@ export default function App() {
     lfoLensBypassed,
   } = snapshot;
 
+  // Real JUCE 8 hosted AU/VST3 state (used exclusively when isNativeHost === true)
+  const [nativePlugins, setNativePlugins] = useState<NativePluginSummary[]>([]);
+  const [activeHostedPlugin, setActiveHostedPlugin] = useState<NativeHostedPlugin | null>(null);
+  const [nativeScanning, setNativeScanning] = useState<boolean>(false);
+  const [nativeScanProgress, setNativeScanProgress] = useState<number>(0);
+  const [nativeScanCurrent, setNativeScanCurrent] = useState<string>('');
+  const [nativeLoadingPluginId, setNativeLoadingPluginId] = useState<string | null>(null);
+  const [nativeHostBpm, setNativeHostBpm] = useState<number | null>(null);
+  const nativeParamTextsRef = useRef<Record<string, string>>({});
+  const latestParamsRef = useRef<Record<string, number>>(params);
+  latestParamsRef.current = params;
+  const effectiveBpm = isNativeHost && nativeHostBpm !== null ? nativeHostBpm : bpm;
+
+  const activeHostedParamMetas: ParamMeta[] = useMemo(() => {
+    if (!isNativeHost || !activeHostedPlugin) return [];
+    return activeHostedPlugin.params.map((p) => {
+      const shortName = p.name.length > 14 ? `${p.name.slice(0, 13)}…` : p.name;
+      return {
+        id: p.id,
+        pluginId: activeHostedPlugin.id,
+        pluginName: activeHostedPlugin.name,
+        name: p.name,
+        shortName,
+        unit: p.label || '%',
+        defaultValue: clamp(p.defaultValue, 0, 1),
+        formatValue: (v: number) => {
+          const cached = nativeParamTextsRef.current[p.id];
+          const base = latestParamsRef.current[p.id] ?? p.value;
+          if (cached && Math.abs(v - base) < 0.004) {
+            return cached;
+          }
+          return `${Math.round(clamp(v, 0, 1) * 100)}%`;
+        },
+      };
+    });
+  }, [isNativeHost, activeHostedPlugin]);
+
+  // Keep dynamic hosted parameter registry synced with ALL_PARAMS_MAP
+  useEffect(() => {
+    if (!isNativeHost) return;
+    clearDynamicHostedParams();
+    if (activeHostedParamMetas.length > 0) {
+      registerDynamicHostedParams(activeHostedParamMetas);
+    }
+    return () => {
+      clearDynamicHostedParams();
+    };
+  }, [isNativeHost, activeHostedParamMetas]);
+
   const plugins: PluginUnit[] = useMemo(() => {
+    if (isNativeHost) {
+      return nativePlugins.map((p, idx) => {
+        const isLoaded = activeHostedPlugin?.id === p.id;
+        const descParts = [p.manufacturer, p.format];
+        if (p.pluginCategory && p.pluginCategory !== 'Unknown') {
+          descParts.push(p.pluginCategory);
+        }
+        const fmt: 'AU' | 'VST3' = p.format === 'AU' ? 'AU' : 'VST3';
+        return {
+          id: p.id,
+          name: p.name,
+          modelCode: fmt,
+          category: p.category,
+          format: fmt,
+          slotIndex: idx + 1,
+          installed: isLoaded,
+          bypassed: isLoaded ? activeHostedPlugin.bypassed : false,
+          description: descParts.join(' · '),
+          params: isLoaded ? activeHostedParamMetas : [],
+        };
+      });
+    }
+
     const stateMap = new Map(pluginStates.map((s) => [s.id, s]));
     return INITIAL_PLUGINS.map((p) => {
       const st = stateMap.get(p.id);
       return st ? { ...p, installed: st.installed, bypassed: st.bypassed } : p;
     });
-  }, [pluginStates]);
+  }, [isNativeHost, nativePlugins, activeHostedPlugin, activeHostedParamMetas, pluginStates]);
 
   const [selectedLfoId, setSelectedLfoId] = useState<number>(1);
   const [learnLfoId, setLearnLfoId] = useState<number | null>(null);
   const [dragState, setDragState] = useState<DragModState | null>(null);
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
+
+  const showNotice = useCallback((msg: string) => {
+    setFeedbackNotice(msg);
+  }, []);
+
+  const syncLoadedHostedPlugin = useCallback(
+    (hosted: NativeHostedPlugin | null, clearStaleTargets: boolean) => {
+      nativeParamTextsRef.current = {};
+      if (hosted) {
+        for (const p of hosted.params) {
+          nativeParamTextsRef.current[p.id] = p.text;
+        }
+      }
+      setActiveHostedPlugin(hosted);
+
+      commit(
+        hosted ? `Load ${hosted.name}` : 'Unload Hosted Plugin',
+        (prev) => {
+          const nextParams: Record<string, number> = {};
+          for (const [k, v] of Object.entries(prev.params)) {
+            if (!k.startsWith('hosted.')) {
+              nextParams[k] = v;
+            }
+          }
+          if (hosted) {
+            for (const p of hosted.params) {
+              nextParams[p.id] = clamp(p.value, 0, 1);
+            }
+          }
+          const nextLfos = clearStaleTargets
+            ? prev.lfos.map((slot) =>
+                slot.targetParamId?.startsWith('hosted.')
+                  ? { ...slot, targetParamId: null }
+                  : slot
+              )
+            : prev.lfos;
+          return {
+            ...prev,
+            params: nextParams,
+            lfos: nextLfos,
+          };
+        },
+        hosted ? `native:load:${hosted.id}` : 'native:unload'
+      );
+    },
+    [commit]
+  );
+
+  // Native JUCE 8 handshake, plugin scan subscription, and DAW telemetry subscription
+  useEffect(() => {
+    if (!isNativeHost) return;
+    let cancelled = false;
+
+    const unsubScan = subscribeNativeScanProgress((progress) => {
+      if (cancelled) return;
+      setNativeScanning(progress.scanning);
+      setNativeScanProgress(progress.progress);
+      setNativeScanCurrent(progress.currentPlugin || '');
+      if (Array.isArray(progress.plugins)) {
+        setNativePlugins(progress.plugins);
+      }
+    });
+
+    const unsubTelemetry = subscribeNativeTelemetry((t) => {
+      if (cancelled) return;
+      audioEngine.applyNativeTelemetry(t);
+      if (t.bpm >= 40 && t.bpm <= 240) {
+        const rounded = Math.round(t.bpm * 10) / 10;
+        setNativeHostBpm((prev) => (prev === null || Math.abs(prev - rounded) >= 0.5 ? rounded : prev));
+      }
+    });
+
+    nativeReady()
+      .then((res) => {
+        if (cancelled) return;
+        const discovered = Array.isArray(res.plugins) ? res.plugins : [];
+        setNativePlugins(discovered);
+        setNativeScanning(Boolean(res.scanning));
+        if (res.bpm >= 40 && res.bpm <= 240) {
+          setNativeHostBpm(Math.round(res.bpm * 10) / 10);
+        }
+        if (res.activePlugin) {
+          syncLoadedHostedPlugin(res.activePlugin, false);
+        }
+        if (discovered.length === 0 && !res.scanning) {
+          setNativeScanning(true);
+          void nativeStartScan(false).catch(() => {
+            if (!cancelled) setNativeScanning(false);
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore transient startup error if host is still initializing
+      });
+
+    return () => {
+      cancelled = true;
+      unsubScan();
+      unsubTelemetry();
+    };
+  }, [isNativeHost, syncLoadedHostedPlugin]);
+
+  // Sync internal Filter/Gate/Pan/Mix/Output configuration to native JUCE DSP
+  useEffect(() => {
+    if (!isNativeHost) return;
+    let filterEnabled = false;
+    let gateEnabled = false;
+    let panEnabled = false;
+    if (!lfoLensBypassed) {
+      for (const l of lfos) {
+        if (!l.enabled) continue;
+        if (l.internalFunction === 'filter') filterEnabled = true;
+        else if (l.internalFunction === 'gate') gateEnabled = true;
+        else if (l.internalFunction === 'pan') panEnabled = true;
+      }
+    }
+    const modeInt = filterMode === 'bandpass' ? 1 : filterMode === 'highpass' ? 2 : 0;
+    void nativeSetDspConfig({
+      filterEnabled,
+      filterMode: modeInt,
+      gateEnabled,
+      panEnabled,
+      wetDryMix: lfoLensBypassed ? 0 : wetDryMix,
+      outputGain: masterVolume,
+    }).catch(() => {});
+  }, [isNativeHost, lfos, filterMode, wetDryMix, masterVolume, lfoLensBypassed]);
 
   useEffect(() => {
     audioEngine.setLfos(lfos);
@@ -214,8 +437,8 @@ export default function App() {
   }, [params]);
 
   useEffect(() => {
-    audioEngine.setBpm(bpm);
-  }, [bpm]);
+    audioEngine.setBpm(effectiveBpm);
+  }, [effectiveBpm]);
 
   useEffect(() => {
     audioEngine.setFilterMode(filterMode);
@@ -242,14 +465,11 @@ export default function App() {
   }, [lfoLensBypassed]);
 
   useEffect(() => {
+    if (isNativeHost) return;
     const preamp = plugins.find((p) => p.id === 'ph-76-preamp');
     audioEngine.setPreampInstalled(Boolean(preamp?.installed));
     plugins.forEach((p) => audioEngine.setPluginBypass(p.id, p.bypassed));
-  }, [plugins]);
-
-  const showNotice = useCallback((msg: string) => {
-    setFeedbackNotice(msg);
-  }, []);
+  }, [isNativeHost, plugins]);
 
   useEffect(() => {
     if (lastActionNotice) {
@@ -304,8 +524,20 @@ export default function App() {
         `param:${id}`
       );
       audioEngine.setParam(id, value);
+      if (isNativeHost && id.startsWith('hosted.')) {
+        const idx = Number(id.slice(7));
+        if (Number.isInteger(idx) && idx >= 0) {
+          void nativeSetHostedParam(idx, value)
+            .then((res) => {
+              if (res?.text) {
+                nativeParamTextsRef.current[id] = res.text;
+              }
+            })
+            .catch(() => {});
+        }
+      }
     },
-    [commit]
+    [commit, isNativeHost]
   );
 
   const handleUpdateLfo = useCallback(
@@ -588,9 +820,21 @@ export default function App() {
           `midi:${controlId}`
         );
         audioEngine.setParam(controlId, clamped);
+        if (isNativeHost && controlId.startsWith('hosted.')) {
+          const idx = Number(controlId.slice(7));
+          if (Number.isInteger(idx) && idx >= 0) {
+            void nativeSetHostedParam(idx, clamped)
+              .then((res) => {
+                if (res?.text) {
+                  nativeParamTextsRef.current[controlId] = res.text;
+                }
+              })
+              .catch(() => {});
+          }
+        }
       }
     },
-    [commit]
+    [commit, isNativeHost]
   );
 
   const handleToggleLearn = useCallback((lfoId: number) => {
@@ -693,8 +937,69 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [learnLfoId]);
 
+  const handleSelectNativePlugin = useCallback(
+    async (pluginId: string) => {
+      if (!isNativeHost) return;
+      if (!pluginId) {
+        try {
+          await nativeUnloadPlugin();
+          syncLoadedHostedPlugin(null, true);
+          showNotice('Unloaded hosted plugin');
+        } catch (err) {
+          showNotice(err instanceof Error ? err.message : 'Failed to unload plugin');
+        }
+        return;
+      }
+
+      setNativeLoadingPluginId(pluginId);
+      try {
+        const res = await nativeLoadPlugin(pluginId);
+        if (res.activePlugin) {
+          syncLoadedHostedPlugin(res.activePlugin, true);
+          showNotice(
+            `Loaded ${res.activePlugin.name} (${res.activePlugin.params.length} parameters)`
+          );
+        } else {
+          showNotice('Could not instantiate selected plugin');
+        }
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Failed to load plugin');
+      } finally {
+        setNativeLoadingPluginId(null);
+      }
+    },
+    [isNativeHost, syncLoadedHostedPlugin, showNotice]
+  );
+
+  const handleOpenHostedEditor = useCallback(() => {
+    if (!isNativeHost || !activeHostedPlugin) return;
+    void nativeOpenPluginEditor().catch((err) => {
+      showNotice(err instanceof Error ? err.message : 'Could not open plugin window');
+    });
+  }, [isNativeHost, activeHostedPlugin, showNotice]);
+
+  const handleTriggerNativeScan = useCallback(
+    (forceRescan: boolean) => {
+      if (!isNativeHost) return;
+      setNativeScanning(true);
+      setNativeScanProgress(0);
+      void nativeStartScan(forceRescan).catch((err) => {
+        setNativeScanning(false);
+        showNotice(err instanceof Error ? err.message : 'Plugin scan failed');
+      });
+    },
+    [isNativeHost, showNotice]
+  );
+
   const handleTogglePluginBypass = useCallback(
     (pluginId: string) => {
+      if (isNativeHost) {
+        if (!activeHostedPlugin || activeHostedPlugin.id !== pluginId) return;
+        const nextBypass = !activeHostedPlugin.bypassed;
+        setActiveHostedPlugin((prev) => (prev ? { ...prev, bypassed: nextBypass } : null));
+        void nativeSetBypass(nextBypass).catch(() => {});
+        return;
+      }
       const found = plugins.find((p) => p.id === pluginId);
       const label = found
         ? `${found.bypassed ? 'Engage' : 'Bypass'} ${found.name}`
@@ -706,11 +1011,15 @@ export default function App() {
         ),
       }));
     },
-    [commit, plugins]
+    [isNativeHost, activeHostedPlugin, commit, plugins]
   );
 
   const handleInstallPlugin = useCallback(
     (pluginId: string) => {
+      if (isNativeHost) {
+        void handleSelectNativePlugin(pluginId);
+        return;
+      }
       const found = plugins.find((p) => p.id === pluginId);
       commit(found ? `Insert ${found.name}` : 'Insert Strip Plugin', (prev) => ({
         ...prev,
@@ -720,7 +1029,7 @@ export default function App() {
       }));
       if (found) showNotice(`Inserted ${found.name} on Channel Strip Slot 0${found.slotIndex}`);
     },
-    [commit, plugins, showNotice]
+    [isNativeHost, handleSelectNativePlugin, commit, plugins, showNotice]
   );
 
   return (
@@ -751,7 +1060,7 @@ export default function App() {
                   LFO LENS
                 </h1>
                 <span className="steel-engraved font-mono text-[11px] font-semibold tracking-[0.12em] text-[#282e38]">
-                  VST3 · AU
+                  VST3 · AU · {manufacturerLabel}
                 </span>
               </div>
 
@@ -800,7 +1109,7 @@ export default function App() {
                 lfos={lfos}
                 crossMod={crossMod}
                 selectedLfoId={selectedLfoId}
-                bpm={bpm}
+                bpm={effectiveBpm}
                 params={params}
                 filterMode={filterMode}
                 masterVolume={masterVolume}
@@ -850,10 +1159,20 @@ export default function App() {
           isDraggingMod={dragState !== null}
           hoveredParamId={dragState?.hoveredParamId ?? null}
           learnActive={learnLfoId !== null}
+          isNativeHost={isNativeHost}
+          isScanning={nativeScanning}
+          scanProgress={nativeScanProgress}
+          loadingPluginId={nativeLoadingPluginId}
+          activeHostedHasEditor={Boolean(activeHostedPlugin?.hasEditor)}
           onParamChange={handleParamChange}
           onAssignLfoTarget={handleAssignLfoTarget}
           onTogglePluginBypass={handleTogglePluginBypass}
           onInstallPlugin={handleInstallPlugin}
+          onSelectNativePlugin={(id) => {
+            void handleSelectNativePlugin(id);
+          }}
+          onOpenHostedEditor={handleOpenHostedEditor}
+          onTriggerNativeScan={handleTriggerNativeScan}
           onPatternChange={handlePatternChange}
           onTriggerChord={(idx) => audioEngine.triggerManualChord(idx)}
           onLearnCapture={handleLearnCapture}
@@ -871,9 +1190,18 @@ export default function App() {
         plugins={plugins}
         lfos={lfos}
         params={params}
+        isNativeHost={isNativeHost}
+        nativeScanning={nativeScanning}
+        nativeScanProgress={nativeScanProgress}
+        nativeScanCurrent={nativeScanCurrent}
+        loadingPluginId={nativeLoadingPluginId}
         onClose={() => setScannerOpen(false)}
         onAssignLfo={(lfoId, paramId) => handleAssignLfoTarget(lfoId, paramId)}
         onInstallPlugin={handleInstallPlugin}
+        onTriggerNativeScan={handleTriggerNativeScan}
+        onLoadNativePlugin={(id) => {
+          void handleSelectNativePlugin(id);
+        }}
       />
     </div>
     </MidiLearnProvider>

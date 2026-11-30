@@ -16,7 +16,8 @@ permissions:
 
 env:
   PLUGIN_NAME: 'LFO Lens'
-  BUNDLE_ID_BASE: 'com.lfolens.audio'
+  MANUFACTURER_NAME: 'Daz Corp'
+  BUNDLE_ID_BASE: 'com.dazcorp.lfolens'
   CMAKE_BUILD_DIR: 'build-macos'
   ARTIFACTS_OUT: 'dist-macos'
 
@@ -216,7 +217,7 @@ jobs:
           cat <<EOF > "${ARTIFACTS_OUT}/distribution.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <installer-gui-script minSpecVersion="2">
-            <title>${PLUGIN_NAME} ${VERSION}</title>
+            <title>${PLUGIN_NAME} ${VERSION} (${MANUFACTURER_NAME})</title>
             <organization>${BUNDLE_ID_BASE}</organization>
             <domains enable_localSystem="true"/>
             <options customize="always" require-scripts="false" hostArchitectures="arm64,x86_64"/>

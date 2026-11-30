@@ -16,7 +16,7 @@ permissions:
 
 env:
   PLUGIN_NAME: 'LFO Lens'
-  PUBLISHER_NAME: 'LFO Lens Audio'
+  PUBLISHER_NAME: 'Daz Corp'
   CMAKE_BUILD_DIR: 'build-windows'
   ARTIFACTS_OUT: 'dist-windows'
 

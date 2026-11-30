@@ -19,6 +19,11 @@ import {
   normToSynthToneHz,
 } from './dspCurves';
 import { clamp, normalizePhaseOffset, wrap01 } from '../utils/math';
+import {
+  isNativeJuceHost,
+  nativeSendModFrame,
+  type NativeModFrame,
+} from '../bridge/nativeBridge';
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -238,6 +243,26 @@ export class LfoLensAudioEngine {
   private lastDriveVal = -1;
   private lastPreampDrive = -1;
 
+  // Native JUCE 8 host bridge state (zero-allocation per-frame buffers)
+  private nativeHost = isNativeJuceHost();
+  private nativeTelemetryActive = false;
+  private nativeHostedPool: Array<{ index: number; value: number }> = Array.from(
+    { length: 12 },
+    () => ({ index: 0, value: 0 })
+  );
+  private nativeModFrame: NativeModFrame = {
+    filterCutoff: 0.62,
+    filterReso: 0.28,
+    filterDrive: 0.2,
+    gateDepth: 0.92,
+    gateFloor: 0.16,
+    panPos: 0.5,
+    panWidth: 0.82,
+    hostedParams: [],
+  };
+  private nativeCurrentModIndices = new Set<number>();
+  private nativePrevModIndices = new Set<number>();
+
   public telemetry: LiveTelemetry = {
     lfoOutputs: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
     lfoPhases: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
@@ -394,6 +419,21 @@ export class LfoLensAudioEngine {
 
   public setPreampInstalled(installed: boolean): void {
     this.preampInstalled = installed;
+  }
+
+  public applyNativeTelemetry(t: {
+    vuLeft: number;
+    vuRight: number;
+    peakLeft: boolean;
+    peakRight: boolean;
+  }): void {
+    this.nativeTelemetryActive = true;
+    this.telemetry.vuLeft +=
+      (t.vuLeft - this.telemetry.vuLeft) * (t.vuLeft > this.telemetry.vuLeft ? 0.45 : 0.18);
+    this.telemetry.vuRight +=
+      (t.vuRight - this.telemetry.vuRight) * (t.vuRight > this.telemetry.vuRight ? 0.45 : 0.18);
+    this.telemetry.peakLeft = t.peakLeft || this.telemetry.vuLeft > 0.86;
+    this.telemetry.peakRight = t.peakRight || this.telemetry.vuRight > 0.86;
   }
 
   public triggerLfoEnvelope(lfoId?: number): void {
@@ -1066,13 +1106,85 @@ export class LfoLensAudioEngine {
         this.telemetry.effectiveParams[paramId] = clamp(base + delta, 0, 1);
       }
 
-      this.applyAudioParameters();
+      if (this.nativeHost) {
+        this.pushNativeModFrame();
+      } else {
+        this.applyAudioParameters();
+      }
       this.updateMeters();
       this.listeners.forEach((fn) => fn());
 
       this.rafId = window.requestAnimationFrame(tick);
     };
     this.rafId = window.requestAnimationFrame(tick);
+  }
+
+  private pushNativeModFrame(): void {
+    const p = this.telemetry.effectiveParams;
+    const frame = this.nativeModFrame;
+    frame.filterCutoff = p['lens.filter.cutoff'] ?? 0.62;
+    frame.filterReso = p['lens.filter.resonance'] ?? 0.28;
+    frame.filterDrive = p['lens.filter.drive'] ?? 0.2;
+    frame.gateDepth = p['lens.gate.depth'] ?? 0.92;
+    frame.gateFloor = p['lens.gate.floor'] ?? 0.16;
+    frame.panPos = p['lens.pan.position'] ?? 0.5;
+    frame.panWidth = p['lens.pan.width'] ?? 0.82;
+
+    const hostedList = frame.hostedParams;
+    hostedList.length = 0;
+
+    const currentIndices = this.nativeCurrentModIndices;
+    currentIndices.clear();
+
+    if (!this.lfoLensBypassed) {
+      for (let i = 0; i < this.lfos.length; i++) {
+        const lfo = this.lfos[i];
+        if (!lfo.enabled || !lfo.targetParamId || !lfo.targetParamId.startsWith('hosted.')) {
+          continue;
+        }
+        const idx = Number(lfo.targetParamId.slice(7));
+        if (!Number.isInteger(idx) || idx < 0 || currentIndices.has(idx)) continue;
+        currentIndices.add(idx);
+
+        const val = p[lfo.targetParamId];
+        if (val === undefined) continue;
+
+        let slot = this.nativeHostedPool[hostedList.length];
+        if (!slot) {
+          slot = { index: idx, value: val };
+          this.nativeHostedPool.push(slot);
+        } else {
+          slot.index = idx;
+          slot.value = val;
+        }
+        hostedList.push(slot);
+      }
+    }
+
+    // Any hosted param that was modulated on the previous frame but is no longer modulated
+    // snaps cleanly back to its base knob value once.
+    this.nativePrevModIndices.forEach((prevIdx) => {
+      if (currentIndices.has(prevIdx)) return;
+      const baseKey = `hosted.${prevIdx}`;
+      const baseVal = this.baseParams[baseKey];
+      if (baseVal === undefined) return;
+      let slot = this.nativeHostedPool[hostedList.length];
+      if (!slot) {
+        slot = { index: prevIdx, value: baseVal };
+        this.nativeHostedPool.push(slot);
+      } else {
+        slot.index = prevIdx;
+        slot.value = baseVal;
+      }
+      hostedList.push(slot);
+    });
+
+    // Swap prev/current sets without heap allocation
+    const tmp = this.nativePrevModIndices;
+    this.nativePrevModIndices = currentIndices;
+    this.nativeCurrentModIndices = tmp;
+
+    nativeSendModFrame(frame);
   }
 
   private applyAudioParameters(): void {
@@ -1232,6 +1344,7 @@ export class LfoLensAudioEngine {
   }
 
   private updateMeters(): void {
+    if (this.nativeTelemetryActive) return;
     if (!this.analyserL || !this.analyserR) {
       this.telemetry.vuLeft *= 0.9;
       this.telemetry.vuRight *= 0.9;
