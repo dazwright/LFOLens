@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cable, Radio, X } from 'lucide-react';
 import type {
   CrossModRouting,
@@ -11,7 +11,6 @@ import type {
   LfoSlot,
   ParamMeta,
   PlayPattern,
-  PluginUnit,
   StripCcTarget,
 } from './types/plugin';
 import {
@@ -21,7 +20,6 @@ import {
   createInitialLfos,
   FACTORY_PRESETS,
   inferInternalFunctionFromParam,
-  INITIAL_PLUGINS,
   registerDynamicHostedParams,
 } from './data/stripPlugins';
 import { audioEngine } from './engine/AudioEngine';
@@ -44,14 +42,18 @@ import {
 } from './bridge/nativeBridge';
 import { MidiLearnBar } from './components/MidiLearnBar';
 import { LfoWorkspace } from './components/LfoWorkspace';
-import { ChannelStripRack } from './components/ChannelStripRack';
 import { NativeStripRouter } from './components/NativeStripRouter';
-import { PluginScannerModal } from './components/PluginScannerModal';
+import {
+  DEMO_SYNTH_CONTROLS,
+  DemoTargetInstrument,
+  type DemoCcMapping,
+} from './components/DemoTargetInstrument';
 import { DragCableOverlay } from './components/DragCableOverlay';
 
 const STRIP_CC_STORAGE_KEY = 'lfolens.stripCcTargets.v2';
+const LFO_STORAGE_KEY = 'lfolens.lfos.v1';
 
-/** Loads previously saved Strip Parameter Targets, defaulting to an empty list on first load. */
+/** Loads previously saved external MIDI CC Strip Parameter Targets, defaulting to an empty list. */
 function loadSavedStripCcTargets(): StripCcTarget[] {
   try {
     const raw = window.localStorage.getItem(STRIP_CC_STORAGE_KEY);
@@ -61,26 +63,113 @@ function loadSavedStripCcTargets(): StripCcTarget[] {
     const valid: StripCcTarget[] = [];
     for (const t of parsed) {
       if (!t || typeof t.id !== 'string' || typeof t.name !== 'string') continue;
-      const kind = t.kind === 'internal' ? 'internal' : 'external';
-      if (kind === 'external' && (typeof t.channel !== 'number' || typeof t.cc !== 'number')) {
-        continue;
-      }
-      if (kind === 'internal' && (typeof t.internalParamId !== 'string' || t.internalParamId.startsWith('lens.'))) {
-        continue;
-      }
+      if (t.kind === 'internal') continue;
+      if (typeof t.channel !== 'number' || typeof t.cc !== 'number') continue;
       valid.push({
         id: t.id,
-        kind,
+        kind: 'external',
         name: t.name,
-        channel: typeof t.channel === 'number' ? t.channel : 1,
-        cc: typeof t.cc === 'number' ? t.cc : 1,
-        internalParamId: typeof t.internalParamId === 'string' ? t.internalParamId : undefined,
+        channel: t.channel,
+        cc: t.cc,
         defaultValue: typeof t.defaultValue === 'number' ? clamp(t.defaultValue, 0, 1) : 0.5,
       });
     }
     return valid.slice(0, 12);
   } catch {
     return [];
+  }
+}
+
+/**
+ * Loads saved per-LFO envelope, oscillator, and waveform positions for all 6 LFOs,
+ * falling back to clean unassigned MIDI FX defaults on first load.
+ */
+function loadSavedLfos(initialCcTargets: StripCcTarget[]): LfoSlot[] {
+  const defaults = createInitialLfos(true);
+  const validExternalIds = new Set(
+    initialCcTargets.filter((t) => t.kind === 'external').map((t) => t.id)
+  );
+
+  try {
+    const raw = window.localStorage.getItem(LFO_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return defaults;
+
+    return defaults.map((base) => {
+      const saved = parsed.find((item) => item && item.id === base.id) as
+        | Partial<LfoSlot>
+        | undefined;
+      if (!saved) return base;
+
+      let targetParamId: string | null = null;
+      if (typeof saved.targetParamId === 'string') {
+        const isInternalLfoMod = /^lfo\.([1-6])\.(morph|xfade)$/.test(saved.targetParamId);
+        if (validExternalIds.has(saved.targetParamId) || isInternalLfoMod) {
+          targetParamId = saved.targetParamId;
+        }
+      }
+
+      return {
+        ...base,
+        enabled: typeof saved.enabled === 'boolean' ? saved.enabled : base.enabled,
+        waveform: typeof saved.waveform === 'string' ? saved.waveform : base.waveform,
+        rateHz: typeof saved.rateHz === 'number' ? clamp(saved.rateHz, 0.05, 20) : base.rateHz,
+        syncMode: typeof saved.syncMode === 'boolean' ? saved.syncMode : base.syncMode,
+        syncDivision:
+          typeof saved.syncDivision === 'string' ? saved.syncDivision : base.syncDivision,
+        depth: typeof saved.depth === 'number' ? clamp(saved.depth, -1, 1) : base.depth,
+        phase: typeof saved.phase === 'number' ? clamp(saved.phase, 0, 360) : base.phase,
+        smooth: typeof saved.smooth === 'number' ? clamp(saved.smooth, 0, 1) : base.smooth,
+        bipolar: typeof saved.bipolar === 'boolean' ? saved.bipolar : base.bipolar,
+        attack: typeof saved.attack === 'number' ? clamp(saved.attack, 0, 1) : base.attack,
+        decay: typeof saved.decay === 'number' ? clamp(saved.decay, 0, 1) : base.decay,
+        sustain: typeof saved.sustain === 'number' ? clamp(saved.sustain, 0, 1) : base.sustain,
+        envRetrig: typeof saved.envRetrig === 'boolean' ? saved.envRetrig : base.envRetrig,
+        internalFunction: 'none',
+        targetParamId,
+        customNodes:
+          Array.isArray(saved.customNodes) && saved.customNodes.length >= 2
+            ? saved.customNodes
+            : base.customNodes,
+        warpNodes: Array.isArray(saved.warpNodes) ? saved.warpNodes : base.warpNodes,
+        morphTarget:
+          saved.morphTarget && typeof saved.morphTarget === 'object'
+            ? saved.morphTarget
+            : base.morphTarget,
+        morph: typeof saved.morph === 'number' ? clamp(saved.morph, 0, 1) : base.morph,
+        quantize: typeof saved.quantize === 'boolean' ? saved.quantize : base.quantize,
+        quantizeSteps:
+          typeof saved.quantizeSteps === 'number' ? saved.quantizeSteps : base.quantizeSteps,
+        humanize: typeof saved.humanize === 'boolean' ? saved.humanize : base.humanize,
+        phaseLock: typeof saved.phaseLock === 'boolean' ? saved.phaseLock : base.phaseLock,
+        crossfadeSourceId:
+          saved.crossfadeSourceId === null ||
+          (typeof saved.crossfadeSourceId === 'number' &&
+            saved.crossfadeSourceId >= 1 &&
+            saved.crossfadeSourceId <= 6 &&
+            saved.crossfadeSourceId !== base.id)
+            ? saved.crossfadeSourceId
+            : base.crossfadeSourceId,
+        crossfadeAmount:
+          typeof saved.crossfadeAmount === 'number'
+            ? clamp(saved.crossfadeAmount, 0, 1)
+            : base.crossfadeAmount,
+        stepSeqEnabled:
+          typeof saved.stepSeqEnabled === 'boolean' ? saved.stepSeqEnabled : base.stepSeqEnabled,
+        stepSeqLength:
+          typeof saved.stepSeqLength === 'number'
+            ? clamp(Math.round(saved.stepSeqLength), 2, 16)
+            : base.stepSeqLength,
+        stepSeqSteps:
+          Array.isArray(saved.stepSeqSteps) && saved.stepSeqSteps.length === 16
+            ? saved.stepSeqSteps
+            : base.stepSeqSteps,
+        frozen: typeof saved.frozen === 'boolean' ? saved.frozen : base.frozen,
+      };
+    });
+  } catch {
+    return defaults;
   }
 }
 
@@ -176,24 +265,17 @@ const MidiLearnHeaderButton: React.FC = () => {
   );
 };
 
-/** Builds the initial undo-history snapshot for either native DAW or browser preview mode. */
-function createInitialSnapshot(
-  isNativeHost: boolean,
-  initialCcTargets: StripCcTarget[]
-): DesignSnapshot {
+/** Builds the initial undo-history snapshot using identical MIDI FX defaults in preview and DAW. */
+function createInitialSnapshot(initialCcTargets: StripCcTarget[]): DesignSnapshot {
   const baseParams = createDefaultParams();
-  if (isNativeHost) {
-    for (const t of initialCcTargets) {
-      if (t.kind === 'external') {
-        baseParams[t.id] = clamp(t.defaultValue, 0, 1);
-      }
+  for (const t of initialCcTargets) {
+    if (t.kind === 'external') {
+      baseParams[t.id] = clamp(t.defaultValue, 0, 1);
     }
   }
 
-  const lfos = createInitialLfos(isNativeHost);
-
   return {
-    lfos,
+    lfos: loadSavedLfos(initialCcTargets),
     crossMod: {
       enabled: false,
       sourceLfoId: 1,
@@ -203,13 +285,7 @@ function createInitialSnapshot(
       depthAmount: 0.45,
     },
     params: baseParams,
-    pluginStates: isNativeHost
-      ? []
-      : INITIAL_PLUGINS.map((p) => ({
-          id: p.id,
-          installed: p.installed,
-          bypassed: p.bypassed,
-        })),
+    pluginStates: [],
     bpm: 108,
     filterMode: 'lowpass',
     pattern: 'chords',
@@ -227,7 +303,7 @@ export default function App() {
   const manufacturerLabel = (initialHostInfo?.manufacturer || 'Daz Corp').toUpperCase();
 
   const [stripCcTargets, setStripCcTargets] = useState<StripCcTarget[]>(() =>
-    isNativeHost ? loadSavedStripCcTargets() : []
+    loadSavedStripCcTargets()
   );
 
   const {
@@ -242,13 +318,12 @@ export default function App() {
     endGesture,
     undo,
     redo,
-  } = useDesignHistory(() => createInitialSnapshot(isNativeHost, stripCcTargets));
+  } = useDesignHistory(() => createInitialSnapshot(stripCcTargets));
 
   const {
     lfos,
     crossMod,
     params,
-    pluginStates,
     bpm,
     filterMode,
     pattern,
@@ -262,9 +337,13 @@ export default function App() {
   const [lastIncomingMidi, setLastIncomingMidi] = useState<NativeIncomingMidi | null>(null);
   const effectiveBpm = isNativeHost && nativeHostBpm !== null ? nativeHostBpm : bpm;
 
-  // Register native external MIDI CC targets into ALL_PARAMS_MAP synchronously so render #1 has metadata
+  // Preview-only demonstration target synth MIDI CC mappings & learn arm state
+  const [demoMappings, setDemoMappings] = useState<Record<string, DemoCcMapping>>({});
+  const [demoLearnParamId, setDemoLearnParamId] = useState<string | null>(null);
+  const demoMidiSeqRef = useRef<number>(1);
+
+  // Register external MIDI CC targets into ALL_PARAMS_MAP synchronously so render #1 has metadata
   const stripCcParamMetas: ParamMeta[] = useMemo(() => {
-    if (!isNativeHost) return [];
     const metas: ParamMeta[] = stripCcTargets
       .filter((t) => t.kind === 'external')
       .map((t) => {
@@ -284,39 +363,56 @@ export default function App() {
     clearDynamicHostedParams();
     registerDynamicHostedParams(metas);
     return metas;
-  }, [isNativeHost, stripCcTargets]);
+  }, [stripCcTargets]);
 
   useEffect(() => {
-    if (!isNativeHost) return;
     audioEngine.setStripCcTargets(stripCcTargets);
     try {
       window.localStorage.setItem(STRIP_CC_STORAGE_KEY, JSON.stringify(stripCcTargets));
     } catch {
       // Ignore storage errors inside restricted WebViews
     }
-  }, [isNativeHost, stripCcTargets, stripCcParamMetas]);
+  }, [stripCcTargets, stripCcParamMetas]);
+
+  // Persist all 6 LFOs' independent envelope, oscillator, and waveform positions across sessions
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LFO_STORAGE_KEY, JSON.stringify(lfos));
+    } catch {
+      // Ignore storage errors inside restricted WebViews
+    }
+  }, [lfos]);
+
+  // Forward learned CC strip targets onto the browser preview Example Target Synth at 60fps
+  useEffect(() => {
+    if (isNativeHost) return;
+    const bindings: Array<{ targetParamId: string; ccParamId: string }> = [];
+    for (const [demoParamId, mapping] of Object.entries(demoMappings)) {
+      const matchingTarget = stripCcTargets.find(
+        (t) =>
+          t.kind === 'external' &&
+          t.channel === mapping.channel &&
+          t.cc === mapping.cc
+      );
+      if (matchingTarget) {
+        bindings.push({
+          targetParamId: demoParamId,
+          ccParamId: matchingTarget.id,
+        });
+      }
+    }
+    audioEngine.setPreviewCcBindings(bindings);
+  }, [isNativeHost, demoMappings, stripCcTargets]);
 
   useEffect(() => {
     return () => {
-      if (isNativeHost) {
-        clearDynamicHostedParams();
-      }
+      clearDynamicHostedParams();
     };
-  }, [isNativeHost]);
-
-  const plugins: PluginUnit[] = useMemo(() => {
-    if (isNativeHost) return [];
-    const stateMap = new Map(pluginStates.map((s) => [s.id, s]));
-    return INITIAL_PLUGINS.map((p) => {
-      const st = stateMap.get(p.id);
-      return st ? { ...p, installed: st.installed, bypassed: st.bypassed } : p;
-    });
-  }, [isNativeHost, pluginStates]);
+  }, []);
 
   const [selectedLfoId, setSelectedLfoId] = useState<number>(1);
   const [learnLfoId, setLearnLfoId] = useState<number | null>(null);
   const [dragState, setDragState] = useState<DragModState | null>(null);
-  const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
 
   const showNotice = useCallback((msg: string) => {
@@ -399,13 +495,6 @@ export default function App() {
   }, [lfoLensBypassed]);
 
   useEffect(() => {
-    if (isNativeHost) return;
-    const preamp = plugins.find((p) => p.id === 'ph-76-preamp');
-    audioEngine.setPreampInstalled(Boolean(preamp?.installed));
-    plugins.forEach((p) => audioEngine.setPluginBypass(p.id, p.bypassed));
-  }, [isNativeHost, plugins]);
-
-  useEffect(() => {
     if (lastActionNotice) {
       showNotice(lastActionNotice.text);
     }
@@ -445,20 +534,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
 
-  /** Adds a new unassigned External (MIDI CC) strip parameter target with the next unused CC. */
+  /** Adds a new unassigned MIDI CC strip parameter target with the next unused CC. */
   const handleAddExternalTarget = useCallback(() => {
     setStripCcTargets((prev) => {
       if (prev.length >= 12) return prev;
-      const usedCcs = new Set(prev.filter((t) => t.kind === 'external').map((t) => t.cc));
+      const usedCcs = new Set(prev.map((t) => t.cc));
       const preferredOrder = [74, 1, 71, 73, 72, 91, 93, 11, 10, 7];
       let nextCc = preferredOrder.find((cc) => !usedCcs.has(cc)) ?? 20;
       while (usedCcs.has(nextCc) && nextCc < 119) nextCc++;
-      const extCount = prev.filter((t) => t.kind === 'external').length + 1;
       const newId = `cc.${Date.now().toString(36)}`;
       const nextTarget: StripCcTarget = {
         id: newId,
         kind: 'external',
-        name: `External CC ${extCount}`,
+        name: `Parameter ${prev.length + 1}`,
         channel: 1,
         cc: nextCc,
         defaultValue: 0.5,
@@ -475,51 +563,20 @@ export default function App() {
     });
   }, [commit]);
 
-  /** Adds a new unassigned Internal (LFO Lens) strip parameter target if not already present. */
-  const handleAddInternalTarget = useCallback(
-    (internalParamId: string, name: string, defaultValue: number) => {
-      setStripCcTargets((prev) => {
-        if (prev.length >= 12) return prev;
-        if (prev.some((t) => t.kind === 'internal' && t.internalParamId === internalParamId)) {
-          showNotice(`${name} is already in Strip Parameter Targets`);
-          return prev;
-        }
-        const newId = `int.${Date.now().toString(36)}`;
-        const nextTarget: StripCcTarget = {
-          id: newId,
-          kind: 'internal',
-          name,
-          channel: 1,
-          cc: 1,
-          internalParamId,
-          defaultValue: clamp(defaultValue, 0, 1),
-        };
-        return [...prev, nextTarget];
-      });
-    },
-    [showNotice]
-  );
-
   /** Removes a strip parameter target (allowing deletion down to 0) and unlinks any LFO targeting it. */
   const handleRemoveStripCcTarget = useCallback(
     (targetId: string) => {
-      const removed = stripCcTargets.find((t) => t.id === targetId);
-      const removedParamId =
-        removed && removed.kind === 'internal' && removed.internalParamId
-          ? removed.internalParamId
-          : targetId;
-
       setStripCcTargets((prev) => prev.filter((t) => t.id !== targetId));
       commit('Remove Strip Parameter Target', (prev) => ({
         ...prev,
         lfos: prev.lfos.map((slot) =>
-          slot.targetParamId === removedParamId
+          slot.targetParamId === targetId
             ? { ...slot, targetParamId: null, internalFunction: 'none' }
             : slot
         ),
       }));
     },
-    [commit, stripCcTargets]
+    [commit]
   );
 
   /** Updates metadata (name, CC number, or MIDI channel) on a strip parameter target. */
@@ -586,19 +643,67 @@ export default function App() {
     [commit, showNotice]
   );
 
-  /** Sends an isolated 1.2s MIDI CC sweep on the native processor for clean DAW MIDI Learn. */
+  /**
+   * Sends an isolated 1.2s MIDI CC sweep on the native processor for DAW MIDI Learn,
+   * or links an armed Example Target Synth knob when running in browser preview.
+   */
   const handleTriggerCcPulse = useCallback(
     (target: StripCcTarget) => {
       if (target.kind !== 'external') return;
-      void nativeTriggerCcPulse(target.channel, target.cc).catch(() => {});
+      if (isNativeHost) {
+        void nativeTriggerCcPulse(target.channel, target.cc).catch(() => {});
+        showNotice(
+          `Sending isolated MIDI Learn pulse on Ch ${target.channel} · CC ${target.cc} (${target.name})`
+        );
+        return;
+      }
+
+      if (demoLearnParamId) {
+        const ctrl = DEMO_SYNTH_CONTROLS.find((c) => c.paramId === demoLearnParamId);
+        const ctrlName = ctrl?.label ?? demoLearnParamId;
+        setDemoMappings((prev) => ({
+          ...prev,
+          [demoLearnParamId]: { channel: target.channel, cc: target.cc },
+        }));
+        setDemoLearnParamId(null);
+        showNotice(
+          `Example Synth "${ctrlName}" learned Ch ${target.channel} · CC ${target.cc} — select an LFO in the dropdown to modulate it`
+        );
+        return;
+      }
+
       showNotice(
-        `Sending isolated MIDI Learn pulse on Ch ${target.channel} · CC ${target.cc} (${target.name})`
+        `Pulsing Ch ${target.channel} · CC ${target.cc} (${target.name}) — click LEARN on a knob in Example Target Synth above first to link`
       );
+    },
+    [demoLearnParamId, isNativeHost, showNotice]
+  );
+
+  /** Emits a simulated incoming MIDI CC from the browser preview Example Target Synth for DETECT. */
+  const handleEmitDemoIncomingCc = useCallback((channel: number, cc: number, value01: number) => {
+    setLastIncomingMidi({
+      seq: ++demoMidiSeqRef.current,
+      channel,
+      cc,
+      value: Math.round(clamp(value01, 0, 1) * 127),
+    });
+  }, []);
+
+  /** Clears a learned MIDI CC link from an Example Target Synth control in browser preview. */
+  const handleClearDemoMapping = useCallback(
+    (paramId: string) => {
+      const ctrl = DEMO_SYNTH_CONTROLS.find((c) => c.paramId === paramId);
+      setDemoMappings((prev) => {
+        const next = { ...prev };
+        delete next[paramId];
+        return next;
+      });
+      showNotice(`Cleared MIDI CC link from Example Synth "${ctrl?.label ?? paramId}"`);
     },
     [showNotice]
   );
 
-  /** Updates a strip/internal/LFO parameter value and forwards manual external CC edits to JUCE. */
+  /** Updates a strip/internal/LFO parameter value and forwards manual external CC edits to JUCE or preview synth. */
   const handleParamChange = useCallback(
     (id: string, value: number) => {
       const lfoMatch = /^lfo\.([1-6])\.(morph|xfade)$/.exec(id);
@@ -624,15 +729,34 @@ export default function App() {
 
       const meta = ALL_PARAMS_MAP[id];
       const label = meta ? `${meta.pluginName}: ${meta.name}` : `Parameter ${id}`;
+      const linkedDemoParamIds: string[] = [];
+      if (!isNativeHost && id.startsWith('cc.')) {
+        const target = stripCcTargets.find((t) => t.id === id && t.kind === 'external');
+        if (target) {
+          for (const [demoParamId, mapping] of Object.entries(demoMappings)) {
+            if (mapping.channel === target.channel && mapping.cc === target.cc) {
+              linkedDemoParamIds.push(demoParamId);
+            }
+          }
+        }
+      }
+
       commit(
         label,
-        (prev) => ({
-          ...prev,
-          params: { ...prev.params, [id]: value },
-        }),
+        (prev) => {
+          const nextParams = { ...prev.params, [id]: value };
+          for (const demoId of linkedDemoParamIds) {
+            nextParams[demoId] = value;
+          }
+          return { ...prev, params: nextParams };
+        },
         `param:${id}`
       );
       audioEngine.setParam(id, value);
+      for (const demoId of linkedDemoParamIds) {
+        audioEngine.setParam(demoId, value);
+      }
+
       if (isNativeHost && id.startsWith('cc.')) {
         const target = stripCcTargets.find((t) => t.id === id && t.kind === 'external');
         if (target) {
@@ -640,9 +764,10 @@ export default function App() {
         }
       }
     },
-    [commit, isNativeHost, stripCcTargets]
+    [commit, demoMappings, isNativeHost, stripCcTargets]
   );
 
+  /** Updates only the specified LFO slot so all 6 LFOs retain independent envelope and oscillator positions. */
   const handleUpdateLfo = useCallback(
     (id: number, patch: Partial<LfoSlot>, historyLabel?: string, coalesceKey?: string) => {
       commit(
@@ -671,43 +796,12 @@ export default function App() {
     [commit]
   );
 
-  /** Routes an LFO to a target parameter via drag-cable or Learn, enforcing 1-to-1 ownership in native mode. */
+  /** Routes an LFO to a target parameter via drag-cable or Learn using unified 1-to-1 LFO ownership. */
   const handleAssignLfoTarget = useCallback(
     (lfoId: number, paramId: string) => {
-      if (isNativeHost || paramId.startsWith('cc.')) {
-        handleSelectTargetLfo(paramId, lfoId);
-        return;
-      }
-      if (paramId === `lfo.${lfoId}.morph` || paramId === `lfo.${lfoId}.xfade`) {
-        showNotice(`Use a different LFO channel to automate LFO 0${lfoId} modulation controls`);
-        return;
-      }
-      const inferredFn = inferInternalFunctionFromParam(paramId);
-      const meta = ALL_PARAMS_MAP[paramId];
-      const label = meta
-        ? `Link LFO 0${lfoId} → ${meta.pluginName}: ${meta.name}`
-        : `Link LFO 0${lfoId}`;
-
-      commit(label, (prev) => ({
-        ...prev,
-        lfos: prev.lfos.map((slot) =>
-          slot.id === lfoId
-            ? {
-                ...slot,
-                internalFunction: inferredFn,
-                targetParamId: paramId,
-                enabled: true,
-                depth: Math.abs(slot.depth) < 0.08 ? 0.45 : slot.depth,
-              }
-            : slot
-        ),
-      }));
-      setSelectedLfoId(lfoId);
-      if (meta) {
-        showNotice(`LFO 0${lfoId} linked → ${meta.name} (${meta.pluginName})`);
-      }
+      handleSelectTargetLfo(paramId, lfoId);
     },
-    [commit, handleSelectTargetLfo, isNativeHost, showNotice]
+    [handleSelectTargetLfo]
   );
 
   const handleClearModulation = useCallback(
@@ -974,36 +1068,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [learnLfoId]);
 
-  const handleTogglePluginBypass = useCallback(
-    (pluginId: string) => {
-      const found = plugins.find((p) => p.id === pluginId);
-      const label = found
-        ? `${found.bypassed ? 'Engage' : 'Bypass'} ${found.name}`
-        : 'Toggle Plugin Bypass';
-      commit(label, (prev) => ({
-        ...prev,
-        pluginStates: prev.pluginStates.map((p) =>
-          p.id === pluginId ? { ...p, bypassed: !p.bypassed } : p
-        ),
-      }));
-    },
-    [commit, plugins]
-  );
-
-  const handleInstallPlugin = useCallback(
-    (pluginId: string) => {
-      const found = plugins.find((p) => p.id === pluginId);
-      commit(found ? `Insert ${found.name}` : 'Insert Strip Plugin', (prev) => ({
-        ...prev,
-        pluginStates: prev.pluginStates.map((p) =>
-          p.id === pluginId ? { ...p, installed: true, bypassed: false } : p
-        ),
-      }));
-      if (found) showNotice(`Inserted ${found.name} on Channel Strip Slot 0${found.slotIndex}`);
-    },
-    [commit, plugins, showNotice]
-  );
-
   return (
     <MidiLearnProvider
       onApplyMidiValue={handleApplyMidiControlValue}
@@ -1021,16 +1085,30 @@ export default function App() {
           className={
             isNativeHost
               ? 'mx-auto flex w-full flex-col gap-2.5'
-              : 'mx-auto flex max-w-[1260px] flex-col gap-3.5'
+              : 'mx-auto flex max-w-[1120px] flex-col gap-3'
           }
         >
-          {/* MAIN 1970s HI-FI STEREO PLUGIN CHASSIS */}
-          <main className="relative flex overflow-hidden rounded-[6px] border border-[#3e434e] shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
-            {/* Left Smoked Walnut Side Panel (Web preview only so native plugin fits cleanly without sidebars) */}
-            {!isNativeHost && (
-              <div className="walnut-cheek hidden w-3 shrink-0 xl:block" aria-hidden="true" />
-            )}
+          {/* PREVIEW-ONLY EXAMPLE TARGET SYNTH (DEMONSTRATION BAR ABOVE LFO LENS) */}
+          {!isNativeHost && (
+            <DemoTargetInstrument
+              params={params}
+              pattern={pattern}
+              lfos={lfos}
+              stripTargets={stripCcTargets}
+              demoMappings={demoMappings}
+              armedLearnParamId={demoLearnParamId}
+              onArmLearn={setDemoLearnParamId}
+              onClearMapping={handleClearDemoMapping}
+              onParamChange={handleParamChange}
+              onPatternChange={handlePatternChange}
+              onEmitDemoIncomingCc={handleEmitDemoIncomingCc}
+              onBeginGesture={beginGesture}
+              onEndGesture={endGesture}
+            />
+          )}
 
+          {/* MAIN 1970s HI-FI STEREO MIDI FX PLUGIN CHASSIS (IDENTICAL IN PREVIEW & DAW) */}
+          <main className="relative flex overflow-hidden rounded-[6px] border border-[#3e434e] shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
             {/* Matte Black Anodized Faceplate Core */}
             <div className="chassis-matte-black relative flex-1 min-w-0">
               {/* Corner Machined Silver Rack Fasteners */}
@@ -1121,74 +1199,32 @@ export default function App() {
                 />
               </div>
             </div>
-
-            {/* Right Smoked Walnut Side Panel (Web preview only) */}
-            {!isNativeHost && (
-              <div className="walnut-cheek hidden w-3 shrink-0 xl:block" aria-hidden="true" />
-            )}
           </main>
 
-          {/* BOTTOM PANEL: NATIVE MANUAL MIDI CC PARAMETER ROUTER OR BROWSER PREVIEW RACK */}
-          {isNativeHost ? (
-            <NativeStripRouter
-              targets={stripCcTargets}
-              params={params}
-              lfos={lfos}
-              selectedLfoId={selectedLfoId}
-              isDraggingMod={dragState !== null}
-              hoveredParamId={dragState?.hoveredParamId ?? null}
-              learnActive={learnLfoId !== null}
-              lastIncomingMidi={lastIncomingMidi}
-              onAddExternalTarget={handleAddExternalTarget}
-              onAddInternalTarget={handleAddInternalTarget}
-              onRemoveTarget={handleRemoveStripCcTarget}
-              onUpdateTarget={handleUpdateStripCcTarget}
-              onSelectTargetLfo={handleSelectTargetLfo}
-              onTriggerPulse={handleTriggerCcPulse}
-              onParamChange={handleParamChange}
-              onLearnCapture={handleLearnCapture}
-              onClearModulation={handleClearModulation}
-              onBeginGesture={beginGesture}
-              onEndGesture={endGesture}
-            />
-          ) : (
-            <ChannelStripRack
-              plugins={plugins}
-              params={params}
-              lfos={lfos}
-              selectedLfoId={selectedLfoId}
-              pattern={pattern}
-              isDraggingMod={dragState !== null}
-              hoveredParamId={dragState?.hoveredParamId ?? null}
-              learnActive={learnLfoId !== null}
-              onParamChange={handleParamChange}
-              onAssignLfoTarget={handleAssignLfoTarget}
-              onTogglePluginBypass={handleTogglePluginBypass}
-              onInstallPlugin={handleInstallPlugin}
-              onPatternChange={handlePatternChange}
-              onTriggerChord={(idx) => audioEngine.triggerManualChord(idx)}
-              onLearnCapture={handleLearnCapture}
-              onClearModulation={handleClearModulation}
-              onOpenScanner={() => setScannerOpen(true)}
-              onBeginGesture={beginGesture}
-              onEndGesture={endGesture}
-            />
-          )}
+          {/* BOTTOM PANEL: UNIFIED MIDI FX STRIP PARAMETER ROUTER (IDENTICAL IN PREVIEW & DAW) */}
+          <NativeStripRouter
+            targets={stripCcTargets}
+            params={params}
+            lfos={lfos}
+            selectedLfoId={selectedLfoId}
+            isDraggingMod={dragState !== null}
+            hoveredParamId={dragState?.hoveredParamId ?? null}
+            learnActive={learnLfoId !== null}
+            lastIncomingMidi={lastIncomingMidi}
+            onAddExternalTarget={handleAddExternalTarget}
+            onRemoveTarget={handleRemoveStripCcTarget}
+            onUpdateTarget={handleUpdateStripCcTarget}
+            onSelectTargetLfo={handleSelectTargetLfo}
+            onTriggerPulse={handleTriggerCcPulse}
+            onParamChange={handleParamChange}
+            onLearnCapture={handleLearnCapture}
+            onClearModulation={handleClearModulation}
+            onBeginGesture={beginGesture}
+            onEndGesture={endGesture}
+          />
         </div>
 
         <DragCableOverlay dragState={dragState} />
-
-        {!isNativeHost && (
-          <PluginScannerModal
-            open={scannerOpen}
-            plugins={plugins}
-            lfos={lfos}
-            params={params}
-            onClose={() => setScannerOpen(false)}
-            onAssignLfo={(lfoId, paramId) => handleAssignLfoTarget(lfoId, paramId)}
-            onInstallPlugin={handleInstallPlugin}
-          />
-        )}
       </div>
     </MidiLearnProvider>
   );

@@ -610,8 +610,14 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }}
             />
             <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-            <span className="text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
-              LFO ENVELOPE (A · D · S)
+            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
+              <strong
+                className="font-mono"
+                style={{ color: selected.accentHex }}
+              >
+                LFO 0{selected.id}
+              </strong>
+              <span>ENVELOPE (A · D · S)</span>
             </span>
 
             <div className="flex items-center gap-1.5">
@@ -717,8 +723,14 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             }}
           />
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-            <span className="text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
-              OSCILLATOR CALIBRATION
+            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
+              <strong
+                className="font-mono"
+                style={{ color: selected.accentHex }}
+              >
+                LFO 0{selected.id}
+              </strong>
+              <span>OSCILLATOR CALIBRATION</span>
             </span>
 
             <div className="flex items-center gap-1.5">

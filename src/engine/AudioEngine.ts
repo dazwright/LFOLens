@@ -256,6 +256,7 @@ export class LfoLensAudioEngine {
   };
   private nativeCurrentCcIds = new Set<string>();
   private nativePrevCcIds = new Set<string>();
+  private previewCcBindings: Array<{ targetParamId: string; ccParamId: string }> = [];
 
   public telemetry: LiveTelemetry = {
     lfoOutputs: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
@@ -440,6 +441,13 @@ export class LfoLensAudioEngine {
       if (t.kind === 'internal') continue;
       this.stripCcTargetMap.set(t.id, { channel: t.channel, cc: t.cc });
     }
+  }
+
+  /** Links browser-preview Demo Synth parameters to learned external MIDI CC parameter IDs. */
+  public setPreviewCcBindings(
+    bindings: Array<{ targetParamId: string; ccParamId: string }>
+  ): void {
+    this.previewCcBindings = bindings;
   }
 
   public triggerLfoEnvelope(lfoId?: number): void {
@@ -1110,6 +1118,22 @@ export class LfoLensAudioEngine {
         const base = this.baseParams[paramId];
         const delta = modSums[paramId] ?? 0;
         this.telemetry.effectiveParams[paramId] = clamp(base + delta, 0, 1);
+      }
+
+      // Forward active external MIDI CC LFO deltas to learned Demo Target Synth knobs in browser preview
+      if (!this.nativeHost && this.previewCcBindings.length > 0) {
+        for (let i = 0; i < this.previewCcBindings.length; i++) {
+          const binding = this.previewCcBindings[i];
+          const ccDelta = modSums[binding.ccParamId];
+          if (ccDelta !== undefined && Math.abs(ccDelta) > 0.0001) {
+            const synthBase = this.baseParams[binding.targetParamId] ?? 0.5;
+            this.telemetry.effectiveParams[binding.targetParamId] = clamp(
+              synthBase + ccDelta,
+              0,
+              1
+            );
+          }
+        }
       }
 
       if (this.nativeHost) {
