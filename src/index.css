@@ -176,15 +176,15 @@
 /* Warm 1970s Tungsten Backlit VU Window */
 .vu-glass {
   background: radial-gradient(
-    ellipse at 50% 90%,
-    #f6c978 0%,
-    #dba148 45%,
-    #966625 88%,
-    #452d10 100%
+    ellipse 92% 115% at 50% 95%,
+    #fae2ac 0%,
+    #ecc474 44%,
+    #c6913f 82%,
+    #875b21 100%
   );
   box-shadow:
-    inset 0 3px 10px rgba(0, 0, 0, 0.72),
-    inset 0 0 18px rgba(255, 185, 65, 0.35),
+    inset 0 2px 7px rgba(0, 0, 0, 0.58),
+    inset 0 0 14px rgba(255, 200, 95, 0.28),
     0 1px 0 rgba(255, 255, 255, 0.14);
 }
 

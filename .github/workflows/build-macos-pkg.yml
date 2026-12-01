@@ -206,6 +206,79 @@ jobs:
           verify_bom_single_bundle "${ARTIFACTS_OUT}/components/LFO_Lens_AU.pkg" "${ARTIFACTS_OUT}/verify-au" "${AU_NAME}"
           verify_bom_single_bundle "${ARTIFACTS_OUT}/components/LFO_Lens_VST3.pkg" "${ARTIFACTS_OUT}/verify-vst3" "${VST3_NAME}"
 
+          mkdir -p "${ARTIFACTS_OUT}/resources"
+          cp "installer/assets/macos-pkg-bg.png" "${ARTIFACTS_OUT}/resources/macos-pkg-bg.png"
+          cp "installer/assets/macos-pkg-bg-dark.png" "${ARTIFACTS_OUT}/resources/macos-pkg-bg-dark.png"
+          cp "installer/assets/daz-corp-icon-512.png" "${ARTIFACTS_OUT}/resources/daz-corp-logo.png"
+
+          cat <<EOF > "${ARTIFACTS_OUT}/resources/welcome.html"
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <style>
+              :root { color-scheme: light dark; }
+              body {
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+                margin: 0;
+                padding: 10px 6px;
+                color: #1c1f24;
+                line-height: 1.48;
+                font-size: 13px;
+              }
+              .brand-header {
+                display: flex;
+                align-items: center;
+                gap: 14px;
+                margin-bottom: 16px;
+              }
+              .brand-logo {
+                width: 68px;
+                height: 68px;
+                border-radius: 12px;
+                background: #000000;
+                border: 1px solid rgba(128, 128, 128, 0.28);
+              }
+              h1 {
+                font-size: 18px;
+                font-weight: 600;
+                margin: 0 0 2px 0;
+              }
+              .subtitle {
+                font-size: 12px;
+                opacity: 0.72;
+                margin: 0;
+              }
+              ul {
+                margin: 10px 0 0 18px;
+                padding: 0;
+              }
+              li {
+                margin-bottom: 5px;
+              }
+              @media (prefers-color-scheme: dark) {
+                body { color: #e6e9ef; }
+              }
+            </style>
+          </head>
+          <body>
+            <div class="brand-header">
+              <img class="brand-logo" src="daz-corp-logo.png" alt="${MANUFACTURER_NAME}" />
+              <div>
+                <h1>${PLUGIN_NAME} ${VERSION}</h1>
+                <p class="subtitle">by ${MANUFACTURER_NAME}</p>
+              </div>
+            </div>
+            <p>This installer installs the Universal (Apple Silicon &amp; Intel) <strong>${PLUGIN_NAME}</strong> audio modulation plugin onto your Mac without modifying any other plugins:</p>
+            <ul>
+              <li><strong>Audio Unit (AU):</strong> <code>/Library/Audio/Plug-Ins/Components/${AU_NAME}</code></li>
+              <li><strong>VST3:</strong> <code>/Library/Audio/Plug-Ins/VST3/${VST3_NAME}</code></li>
+            </ul>
+            <p>Click <strong>Continue</strong> to begin installation.</p>
+          </body>
+          </html>
+          EOF
+
           cat <<EOF > "${ARTIFACTS_OUT}/distribution.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <installer-gui-script minSpecVersion="2">
@@ -213,6 +286,9 @@ jobs:
             <organization>${BUNDLE_ID_BASE}</organization>
             <domains enable_localSystem="true"/>
             <options customize="always" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+            <background file="macos-pkg-bg.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+            <background-darkAqua file="macos-pkg-bg-dark.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+            <welcome file="welcome.html" mime-type="text/html"/>
             <choices-outline>
               <line choice="choice_au"/>
               <line choice="choice_vst3"/>
@@ -233,6 +309,7 @@ jobs:
           if [[ -n "${INSTALLER_SIGN_ID}" ]]; then
             productbuild \
               --distribution "${ARTIFACTS_OUT}/distribution.xml" \
+              --resources "${ARTIFACTS_OUT}/resources" \
               --package-path "${ARTIFACTS_OUT}/components" \
               --sign "${INSTALLER_SIGN_ID}" \
               --timestamp \
@@ -240,6 +317,7 @@ jobs:
           else
             productbuild \
               --distribution "${ARTIFACTS_OUT}/distribution.xml" \
+              --resources "${ARTIFACTS_OUT}/resources" \
               --package-path "${ARTIFACTS_OUT}/components" \
               "${FINAL_PKG}"
           fi

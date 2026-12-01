@@ -105,6 +105,7 @@ juce_add_plugin(LFOLens
     PLUGIN_CODE Lfl1
     FORMATS ${LFO_LENS_FORMATS}
     PRODUCT_NAME "LFO Lens"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/installer/assets/daz-corp-icon-512.png"
     NEEDS_WEB_BROWSER TRUE
     NEEDS_WEBVIEW2 TRUE
     VST3_CATEGORIES Fx Modulation

@@ -133,6 +133,20 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "${{ env.ARTIFACTS_OUT }}" | Out-Null
 
+          $requiredAssets = @(
+            "installer\assets\daz-corp-setup.ico",
+            "installer\assets\windows-wizard-100.bmp",
+            "installer\assets\windows-wizard-200.bmp",
+            "installer\assets\windows-small-100.bmp",
+            "installer\assets\windows-small-200.bmp"
+          )
+          foreach ($asset in $requiredAssets) {
+            if (-not (Test-Path $asset)) {
+              Write-Error "Missing Windows installer branding asset: $asset"
+              exit 1
+            }
+          }
+
           $standaloneComp = ""
           $standaloneFile = ""
           $standaloneIcon = ""
@@ -160,7 +174,12 @@ jobs:
           Compression=lzma2/ultra64
           SolidCompression=yes
           WizardStyle=modern
-          OutputDir=${{ env.ARTIFACTS_OUT }}
+          SetupIconFile=..\installer\assets\daz-corp-setup.ico
+          UninstallDisplayIcon={uninstallexe}
+          WizardImageFile=..\installer\assets\windows-wizard-100.bmp,..\installer\assets\windows-wizard-200.bmp
+          WizardSmallImageFile=..\installer\assets\windows-small-100.bmp,..\installer\assets\windows-small-200.bmp
+          WizardImageStretch=yes
+          OutputDir=.
           OutputBaseFilename=LFO_Lens_Windows_Setup_$env:VERSION
           PrivilegesRequired=admin
 
