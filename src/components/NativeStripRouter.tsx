@@ -10,7 +10,6 @@ interface NativeStripRouterProps {
   params: Record<string, number>;
   lfos: LfoSlot[];
   selectedLfoId: number;
-  isMidiFx: boolean;
   isDraggingMod: boolean;
   hoveredParamId: string | null;
   learnActive: boolean;
@@ -44,12 +43,15 @@ const COMMON_CC_PRESETS: Array<{ cc: number; label: string }> = [
 const ALL_CC_NUMBERS = Array.from({ length: 119 }, (_, idx) => idx + 1);
 const ALL_CHANNELS = Array.from({ length: 16 }, (_, idx) => idx + 1);
 
+/**
+ * Native DAW manual parameter target bay allowing users to map LFO channels to
+ * outgoing MIDI CC targets (via SEND PULSE or incoming CC DETECT) without scanning disk.
+ */
 export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
   targets,
   params,
   lfos,
   selectedLfoId,
-  isMidiFx,
   isDraggingMod,
   hoveredParamId,
   learnActive,
@@ -81,6 +83,7 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
     }
   }, [detectingTargetId, lastIncomingMidi, onUpdateTarget]);
 
+  /** Triggers a 1.2s isolated CC learn pulse on the native processor and highlights the button. */
   const handlePulseClick = (target: StripCcTarget) => {
     onTriggerPulse(target);
     setPulsingTargetId(target.id);
@@ -102,7 +105,7 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
           </span>
 
           <span className="rounded-[2px] border border-[#3c4452] bg-[#14171e] px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#9db4c8]">
-            {isMidiFx ? 'MIDI FX · CHANNEL STRIP' : 'AUDIO FX · MIDI CC OUT'}
+            MIDI CC · LFO 1–6 OUT
           </span>
 
           <span className="hidden md:inline font-mono text-[11px] text-[#7e8592]">
@@ -128,17 +131,12 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
       {/* Concise Manual Learn Instructions */}
       <div className="mt-3 rounded-[4px] border border-[#2a2f38] bg-[#101217] px-3.5 py-2 text-[11px] leading-relaxed text-[#9aa3b2]">
         <span className="font-mono font-semibold text-[#cfd5de]">MANUAL LEARN:</span>{' '}
-        Enable <strong className="text-[#e6e9ef]">MIDI Learn</strong> on any parameter of your
-        channel strip instrument or FX (or Logic <span className="font-mono text-[#e6e9ef]">⌘L</span>
-        ), then click <strong className="text-amber-300">SEND PULSE</strong> on a target below to
-        lock it immediately.
-        {!isMidiFx && (
-          <span className="ml-2 text-[#8092a6]">
-            (For Logic Pro Software Instruments, insert{' '}
-            <strong className="text-[#cfd5de]">LFO Lens MIDI</strong> in the MIDI FX slot above the
-            instrument.)
-          </span>
-        )}
+        Enable <strong className="text-[#e6e9ef]">MIDI Learn</strong> on any target synth/FX knob
+        (or press <span className="font-mono text-[#e6e9ef]">⌘L</span> in Logic), then click{' '}
+        <strong className="text-amber-300">SEND PULSE</strong> below to map it—or click{' '}
+        <strong className="text-[#8ee3f8]">DETECT</strong> to capture an incoming CC. Live{' '}
+        <span className="font-mono text-[#cfd5de]">LFO 1 Out – LFO 6 Out</span> host parameters are
+        also exposed directly to your DAW.
       </div>
 
       {/* Parameter Target Bays */}

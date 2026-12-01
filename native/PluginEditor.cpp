@@ -1,9 +1,11 @@
 #include "PluginEditor.h"
 #include "LFOLensBinaryData.h"
+#include <array>
 #include <cstring>
 
 namespace
 {
+/** Normalizes requested asset URLs from WebView into embedded zip keys. */
 juce::String normalizeAssetPath (juce::String rawPath)
 {
     rawPath = rawPath.replaceCharacter ('\\', '/');
@@ -29,13 +31,13 @@ juce::String normalizeAssetPath (juce::String rawPath)
 }
 } // namespace
 
+/** Creates host metadata injected into window.__JUCE__.initialisationData.lfoLensHost. */
 juce::var LFOLensAudioProcessorEditor::createHostInfoVar()
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("nativeHost", true);
-    obj->setProperty ("isMidiFx", LFOLensAudioProcessor::isMidiFxBuild());
     obj->setProperty ("manufacturer", "Daz Corp");
-    obj->setProperty ("pluginName", LFOLensAudioProcessor::isMidiFxBuild() ? "LFO Lens MIDI" : "LFO Lens");
+    obj->setProperty ("pluginName", "LFO Lens");
 #if JUCE_MAC
     obj->setProperty ("platform", "macOS");
 #elif JUCE_WINDOWS
@@ -46,6 +48,7 @@ juce::var LFOLensAudioProcessorEditor::createHostInfoVar()
     return juce::var (obj);
 }
 
+/** Configures the JUCE 8 WebView resource provider and native event bridge. */
 juce::WebBrowserComponent::Options LFOLensAudioProcessorEditor::createWebViewOptions (
     LFOLensAudioProcessorEditor& editor)
 {
@@ -104,6 +107,7 @@ LFOLensAudioProcessorEditor::~LFOLensAudioProcessorEditor()
     stopTimer();
 }
 
+/** Pushes live BPM, stereo VU meters, and incoming MIDI CC events to the WebView at ~30Hz. */
 void LFOLensAudioProcessorEditor::timerCallback()
 {
     if (! pageReady)
@@ -131,6 +135,7 @@ void LFOLensAudioProcessorEditor::timerCallback()
     webView.emitEventIfBrowserIsVisible ("lfoLensTelemetry", juce::var (payload));
 }
 
+/** Sends a structured RPC response back to the WebView. */
 void LFOLensAudioProcessorEditor::sendResponse (const juce::var& requestId,
                                                 bool ok,
                                                 const juce::var& data,
@@ -146,6 +151,7 @@ void LFOLensAudioProcessorEditor::sendResponse (const juce::var& requestId,
     webView.emitEventIfBrowserIsVisible ("lfoLensResponse", juce::var (resp));
 }
 
+/** Handles WebView RPC commands (ready, setDspConfig, triggerCcPulse, setManualCc). */
 void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
 {
     if (! message.isObject())
@@ -201,6 +207,7 @@ void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
     sendResponse (requestId, false, {}, "Unknown native action: " + action);
 }
 
+/** Applies 60fps modulated DSP values, LFO 1..6 host parameters, and outgoing MIDI CC targets. */
 void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
 {
     if (! message.isObject())
@@ -214,6 +221,19 @@ void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
         static_cast<float> (static_cast<double> (message.getProperty ("gateFloor", 0.16))),
         static_cast<float> (static_cast<double> (message.getProperty ("panPos", 0.5))),
         static_cast<float> (static_cast<double> (message.getProperty ("panWidth", 0.82))));
+
+    const auto lfoOutputsVar = message.getProperty ("lfoOutputs", {});
+    if (lfoOutputsVar.isArray())
+    {
+        if (const auto* arr = lfoOutputsVar.getArray())
+        {
+            std::array<float, 6> outs { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+            const int count = std::min (6, arr->size());
+            for (int i = 0; i < count; ++i)
+                outs[static_cast<size_t> (i)] = static_cast<float> (static_cast<double> ((*arr)[i]));
+            audioProcessor.setHostLfoOutputs (outs);
+        }
+    }
 
     int activeSlotCount = 0;
     const auto midiTargets = message.getProperty ("midiTargets", {});
@@ -238,6 +258,7 @@ void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
     audioProcessor.clearUnusedMidiCcSlots (activeSlotCount);
 }
 
+/** Extracts the embedded Vite web UI zip archive into an in-memory map once on editor open. */
 std::unordered_map<std::string, LFOLensAudioProcessorEditor::EmbeddedAsset>
 LFOLensAudioProcessorEditor::loadEmbeddedWebAssets()
 {

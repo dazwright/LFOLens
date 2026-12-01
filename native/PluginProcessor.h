@@ -5,10 +5,12 @@
 #include <array>
 #include <atomic>
 
-#ifndef LFOLENS_MIDI_FX
-#define LFOLENS_MIDI_FX 0
-#endif
-
+/**
+ * Single unified LFO Lens AU/VST3 processor.
+ * Runs internal stereo Filter/Gate/Pan DSP, streams lock-free MIDI CC output
+ * with an isolated Learn Pulse, exposes 6 host-readable LFO output parameters,
+ * and never performs disk scanning or third-party plugin hosting.
+ */
 class LFOLensAudioProcessor final : public juce::AudioProcessor
 {
 public:
@@ -57,8 +59,6 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    static constexpr bool isMidiFxBuild() noexcept { return LFOLENS_MIDI_FX != 0; }
-
     // Internal LFO Lens DSP parameters driven by the WebView modulation engine
     void setDspConfig (bool filterOn,
                        int filterModeIdx,
@@ -74,6 +74,9 @@ public:
                                      float gateFloorNorm,
                                      float panPosNorm,
                                      float panWidthNorm) noexcept;
+
+    // Updates host-readable LFO 1..6 output parameters (0..1) for DAWs supporting parameter linking
+    void setHostLfoOutputs (const std::array<float, 6>& values01);
 
     // Lock-free MIDI CC output targets & Learn Pulse generator (audio-thread safe)
     void updateMidiCcSlot (int slotIndex, bool active, int channel, int ccNumber, float value01) noexcept;
@@ -95,6 +98,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     juce::AudioProcessorValueTreeState apvts;
+    std::array<juce::RangedAudioParameter*, 6> hostLfoOutParams { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
 
     double currentSampleRate { 44100.0 };
     int currentBlockSize { 512 };
@@ -114,19 +118,19 @@ private:
     int pulseTotalSamples { 1 };
     int pulseLastValue { -1 };
 
-    // Immediate manual knob tweak CC send (single event outside LFO loop)
+    // Immediate manual knob tweak CC send
     std::atomic<bool> manualCcPending { false };
     std::atomic<int> manualCcChannel { 1 };
     std::atomic<int> manualCcNumber { 74 };
     std::atomic<int> manualCcValue { 0 };
 
-    // Incoming MIDI CC detector (so users can detect/learn CCs directly from DAW/controller)
+    // Incoming MIDI CC detector
     std::atomic<uint32_t> incomingMidiSeq { 0 };
     std::atomic<int> incomingMidiChannel { 1 };
     std::atomic<int> incomingMidiCc { 0 };
     std::atomic<int> incomingMidiValue { 0 };
 
-    // Internal LFO Lens DSP state (used in Audio FX build)
+    // Internal LFO Lens DSP state
     std::atomic<bool> filterEnabled { false };
     std::atomic<int> filterMode { 0 }; // 0=LP, 1=BP, 2=HP
     std::atomic<bool> gateEnabled { false };

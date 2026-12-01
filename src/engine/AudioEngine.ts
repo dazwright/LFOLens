@@ -259,6 +259,7 @@ export class LfoLensAudioEngine {
     gateFloor: 0.16,
     panPos: 0.5,
     panWidth: 0.82,
+    lfoOutputs: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
     midiTargets: [],
   };
   private nativeCurrentCcIds = new Set<string>();
@@ -1128,6 +1129,10 @@ export class LfoLensAudioEngine {
     this.rafId = window.requestAnimationFrame(tick);
   }
 
+  /**
+   * Packs the current internal DSP modulation targets, normalized LFO 1–6 outputs,
+   * and active MIDI CC target values into the pre-allocated native bridge frame.
+   */
   private pushNativeModFrame(): void {
     const p = this.telemetry.effectiveParams;
     const frame = this.nativeModFrame;
@@ -1138,6 +1143,18 @@ export class LfoLensAudioEngine {
     frame.gateFloor = p['lens.gate.floor'] ?? 0.16;
     frame.panPos = p['lens.pan.position'] ?? 0.5;
     frame.panWidth = p['lens.pan.width'] ?? 0.82;
+
+    // Populate normalized 0..1 LFO 1–6 outputs for host DAW parameter automation
+    for (let i = 0; i < 6; i++) {
+      const lfoId = i + 1;
+      const slot = this.lfosById[lfoId];
+      if (!this.lfoLensBypassed && slot && slot.enabled) {
+        const rawOut = this.telemetry.lfoOutputs[lfoId] ?? 0;
+        frame.lfoOutputs[i] = clamp(rawOut * 0.5 + 0.5, 0, 1);
+      } else {
+        frame.lfoOutputs[i] = 0.5;
+      }
+    }
 
     const midiList = frame.midiTargets;
     midiList.length = 0;

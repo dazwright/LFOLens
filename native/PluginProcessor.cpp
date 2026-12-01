@@ -3,23 +3,24 @@
 #include <algorithm>
 #include <cmath>
 
+/** Constructs the single unified LFO Lens stereo processor and caches LFO output parameters. */
 LFOLensAudioProcessor::LFOLensAudioProcessor()
-#if LFOLENS_MIDI_FX
-    : AudioProcessor (BusesProperties()),
-#else
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-#endif
       apvts (*this, nullptr, "LFOLensState", createParameterLayout())
 {
     lastSentCcValues.fill (-1);
     lastSentCcNumbers.fill (-1);
     lastSentCcChannels.fill (-1);
+
+    for (size_t i = 0; i < hostLfoOutParams.size(); ++i)
+        hostLfoOutParams[i] = apvts.getParameter ("lfo" + juce::String (static_cast<int> (i + 1)) + "Out");
 }
 
 LFOLensAudioProcessor::~LFOLensAudioProcessor() = default;
 
+/** Defines host-automatable global parameters plus 6 live LFO output parameters. */
 juce::AudioProcessorValueTreeState::ParameterLayout LFOLensAudioProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
@@ -42,9 +43,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout LFOLensAudioProcessor::creat
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f),
         0.78f));
 
+    for (int i = 1; i <= 6; ++i)
+    {
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "lfo" + juce::String (i) + "Out", 1 },
+            "LFO " + juce::String (i) + " Out",
+            juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f),
+            0.5f));
+    }
+
     return { params.begin(), params.end() };
 }
 
+/** Updates internal Filter/Gate/Pan/WetDry/Output enable flags and values atomically. */
 void LFOLensAudioProcessor::setDspConfig (bool filterOn,
                                           int filterModeIdx,
                                           bool gateOn,
@@ -60,6 +71,7 @@ void LFOLensAudioProcessor::setDspConfig (bool filterOn,
     outputGain.store (juce::jlimit (0.0f, 1.0f, outGain), std::memory_order_relaxed);
 }
 
+/** Updates the 60fps LFO-modulated internal DSP target values atomically. */
 void LFOLensAudioProcessor::setModulatedInternalParams (float nextFilterCutoffNorm,
                                                         float nextFilterResoNorm,
                                                         float nextFilterDriveNorm,
@@ -77,6 +89,21 @@ void LFOLensAudioProcessor::setModulatedInternalParams (float nextFilterCutoffNo
     panWidthNorm.store (juce::jlimit (0.0f, 1.0f, nextPanWidthNorm), std::memory_order_relaxed);
 }
 
+/** Pushes normalized 0..1 LFO 1..6 outputs to host-automatable parameters on the message thread. */
+void LFOLensAudioProcessor::setHostLfoOutputs (const std::array<float, 6>& values01)
+{
+    for (size_t i = 0; i < hostLfoOutParams.size(); ++i)
+    {
+        if (auto* param = hostLfoOutParams[i])
+        {
+            const float clamped = juce::jlimit (0.0f, 1.0f, values01[i]);
+            if (std::abs (param->getValue() - clamped) > 0.002f)
+                param->setValueNotifyingHost (clamped);
+        }
+    }
+}
+
+/** Updates an outgoing MIDI CC modulation slot lock-free. */
 void LFOLensAudioProcessor::updateMidiCcSlot (int slotIndex,
                                               bool active,
                                               int channel,
@@ -93,6 +120,7 @@ void LFOLensAudioProcessor::updateMidiCcSlot (int slotIndex,
     slot.active.store (active, std::memory_order_release);
 }
 
+/** Marks all MIDI CC slots at or above activeCount as inactive. */
 void LFOLensAudioProcessor::clearUnusedMidiCcSlots (int activeCount) noexcept
 {
     const int start = juce::jlimit (0, kMaxMidiCcSlots, activeCount);
@@ -100,6 +128,7 @@ void LFOLensAudioProcessor::clearUnusedMidiCcSlots (int activeCount) noexcept
         midiCcSlots[static_cast<size_t> (i)].active.store (false, std::memory_order_release);
 }
 
+/** Arms a 1.2-second isolated MIDI CC Learn Pulse on the requested channel & CC number. */
 void LFOLensAudioProcessor::triggerMidiCcLearnPulse (int channel, int ccNumber) noexcept
 {
     pulseChannel.store (juce::jlimit (1, 16, channel), std::memory_order_relaxed);
@@ -107,6 +136,7 @@ void LFOLensAudioProcessor::triggerMidiCcLearnPulse (int channel, int ccNumber) 
     pulseRequested.store (true, std::memory_order_release);
 }
 
+/** Queues an immediate single MIDI CC message when the user tweaks a target knob manually. */
 void LFOLensAudioProcessor::setManualMidiCcValue (int channel, int ccNumber, float value01) noexcept
 {
     const int val7 = juce::jlimit (0, 127, static_cast<int> (std::lround (juce::jlimit (0.0f, 1.0f, value01) * 127.0f)));
@@ -116,6 +146,7 @@ void LFOLensAudioProcessor::setManualMidiCcValue (int channel, int ccNumber, flo
     manualCcPending.store (true, std::memory_order_release);
 }
 
+/** Returns the most recently observed incoming MIDI CC message from the audio thread. */
 LFOLensAudioProcessor::IncomingMidiSnapshot LFOLensAudioProcessor::getLastIncomingMidi() const noexcept
 {
     IncomingMidiSnapshot snap;
@@ -126,61 +157,18 @@ LFOLensAudioProcessor::IncomingMidiSnapshot LFOLensAudioProcessor::getLastIncomi
     return snap;
 }
 
-const juce::String LFOLensAudioProcessor::getName() const
-{
-    return JucePlugin_Name;
-}
+const juce::String LFOLensAudioProcessor::getName() const { return JucePlugin_Name; }
+bool LFOLensAudioProcessor::acceptsMidi() const { return true; }
+bool LFOLensAudioProcessor::producesMidi() const { return true; }
+bool LFOLensAudioProcessor::isMidiEffect() const { return false; }
+double LFOLensAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+int LFOLensAudioProcessor::getNumPrograms() { return 1; }
+int LFOLensAudioProcessor::getCurrentProgram() { return 0; }
+void LFOLensAudioProcessor::setCurrentProgram (int index) { juce::ignoreUnused (index); }
+const juce::String LFOLensAudioProcessor::getProgramName (int index) { juce::ignoreUnused (index); return {}; }
+void LFOLensAudioProcessor::changeProgramName (int index, const juce::String& newName) { juce::ignoreUnused (index, newName); }
 
-bool LFOLensAudioProcessor::acceptsMidi() const
-{
-    return true;
-}
-
-bool LFOLensAudioProcessor::producesMidi() const
-{
-    return true;
-}
-
-bool LFOLensAudioProcessor::isMidiEffect() const
-{
-#if LFOLENS_MIDI_FX
-    return true;
-#else
-    return false;
-#endif
-}
-
-double LFOLensAudioProcessor::getTailLengthSeconds() const
-{
-    return 0.0;
-}
-
-int LFOLensAudioProcessor::getNumPrograms()
-{
-    return 1;
-}
-
-int LFOLensAudioProcessor::getCurrentProgram()
-{
-    return 0;
-}
-
-void LFOLensAudioProcessor::setCurrentProgram (int index)
-{
-    juce::ignoreUnused (index);
-}
-
-const juce::String LFOLensAudioProcessor::getProgramName (int index)
-{
-    juce::ignoreUnused (index);
-    return {};
-}
-
-void LFOLensAudioProcessor::changeProgramName (int index, const juce::String& newName)
-{
-    juce::ignoreUnused (index, newName);
-}
-
+/** Prepares DSP filter, dry blend buffer, and MIDI CC deduplication state for playback. */
 void LFOLensAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
@@ -192,7 +180,6 @@ void LFOLensAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     pulseActive = false;
     pulseSamplesRemaining = 0;
 
-#if ! LFOLENS_MIDI_FX
     const int numOut = std::max (2, getTotalNumOutputChannels());
     dryBuffer.setSize (numOut, currentBlockSize, false, true, true);
 
@@ -204,36 +191,26 @@ void LFOLensAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     svfFilter.reset();
 
     smoothedGain = outputGain.load (std::memory_order_relaxed);
-#endif
 }
 
-void LFOLensAudioProcessor::releaseResources()
-{
-}
+void LFOLensAudioProcessor::releaseResources() {}
 
+/** Supports matched mono-in/mono-out or stereo-in/stereo-out bus layouts. */
 bool LFOLensAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-#if LFOLENS_MIDI_FX
-    juce::ignoreUnused (layouts);
-    return true;
-#else
     const auto mainOut = layouts.getMainOutputChannelSet();
     if (mainOut != juce::AudioChannelSet::mono() && mainOut != juce::AudioChannelSet::stereo())
         return false;
 
-    if (mainOut != layouts.getMainInputChannelSet())
-        return false;
-
-    return true;
-#endif
+    return mainOut == layouts.getMainInputChannelSet();
 }
 
+/** Processes stereo internal DSP, observes incoming MIDI CC, and emits outgoing MIDI CC modulation. */
 void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                           juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
 
-    // Track live DAW host tempo
     if (auto* playHead = getPlayHead())
     {
         if (const auto pos = playHead->getPosition())
@@ -246,7 +223,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // Observe incoming MIDI CC (while keeping all incoming MIDI notes/events intact!)
     for (const auto metadata : midiMessages)
     {
         const auto msg = metadata.getMessage();
@@ -261,7 +237,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     const int numSamples = buffer.getNumSamples();
 
-    // Handle isolated MIDI CC Learn Pulse (1.2s clean sweep on ONLY the requested CC)
     if (pulseRequested.exchange (false, std::memory_order_acq_rel))
     {
         pulseTotalSamples = std::max (1, static_cast<int> (currentSampleRate * 1.2));
@@ -291,7 +266,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     }
     else
     {
-        // Manual single-knob CC tweak
         if (manualCcPending.exchange (false, std::memory_order_acq_rel))
         {
             const int ch = manualCcChannel.load (std::memory_order_relaxed);
@@ -300,7 +274,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             midiMessages.addEvent (juce::MidiMessage::controllerEvent (ch, cc, val7), 0);
         }
 
-        // Real-time modulated MIDI CC streams from LFO 1–6
         for (int i = 0; i < kMaxMidiCcSlots; ++i)
         {
             const auto idx = static_cast<size_t> (i);
@@ -326,13 +299,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-#if LFOLENS_MIDI_FX
-    // Pure AU MIDI Effect (aumi) — no audio bus processing
-    vuLeft.store (0.0f, std::memory_order_relaxed);
-    vuRight.store (0.0f, std::memory_order_relaxed);
-    peakLeft.store (false, std::memory_order_relaxed);
-    peakRight.store (false, std::memory_order_relaxed);
-#else
     const int totalNumInputChannels = getTotalNumInputChannels();
     const int totalNumOutputChannels = getTotalNumOutputChannels();
 
@@ -347,7 +313,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     for (int ch = 0; ch < copyChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, copySamples);
 
-    // 1. Internal LFO Lens Filter (State-Variable TPT + soft saturation drive)
     if (filterEnabled.load (std::memory_order_relaxed))
     {
         const int mode = filterMode.load (std::memory_order_relaxed);
@@ -377,7 +342,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // 2. Internal LFO Lens Gate
     if (gateEnabled.load (std::memory_order_relaxed))
     {
         const float depth = gateDepthNorm.load (std::memory_order_relaxed);
@@ -386,7 +350,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         buffer.applyGain (gateGain);
     }
 
-    // 3. Internal LFO Lens Stereo Pan
     if (panEnabled.load (std::memory_order_relaxed) && buffer.getNumChannels() >= 2)
     {
         const float pan = (panPosNorm.load (std::memory_order_relaxed) * 2.0f - 1.0f)
@@ -398,7 +361,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         buffer.applyGain (1, 0, numSamples, gainR);
     }
 
-    // 4. Global Wet / Dry blend
     const float wet = wetDryMix.load (std::memory_order_relaxed);
     if (wet < 0.999f)
     {
@@ -412,7 +374,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // 5. Smoothed Output Gain
     const float targetGain = outputGain.load (std::memory_order_relaxed);
     if (std::abs (targetGain - smoothedGain) > 1.0e-5f)
     {
@@ -424,7 +385,6 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         buffer.applyGain (targetGain);
     }
 
-    // 6. Live Stereo VU Metering
     const float rmsL = buffer.getNumChannels() > 0 ? buffer.getRMSLevel (0, 0, numSamples) : 0.0f;
     const float rmsR = buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, numSamples) : rmsL;
     const float pkL = buffer.getNumChannels() > 0 ? buffer.getMagnitude (0, 0, numSamples) : 0.0f;
@@ -434,18 +394,10 @@ void LFOLensAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     vuRight.store (juce::jlimit (0.0f, 1.0f, std::sqrt (rmsR * 2.2f)), std::memory_order_relaxed);
     peakLeft.store (pkL > 0.92f, std::memory_order_relaxed);
     peakRight.store (pkR > 0.92f, std::memory_order_relaxed);
-#endif
 }
 
-bool LFOLensAudioProcessor::hasEditor() const
-{
-    return true;
-}
-
-juce::AudioProcessorEditor* LFOLensAudioProcessor::createEditor()
-{
-    return new LFOLensAudioProcessorEditor (*this);
-}
+bool LFOLensAudioProcessor::hasEditor() const { return true; }
+juce::AudioProcessorEditor* LFOLensAudioProcessor::createEditor() { return new LFOLensAudioProcessorEditor (*this); }
 
 void LFOLensAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {

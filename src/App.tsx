@@ -177,9 +177,9 @@ const MidiLearnHeaderButton: React.FC = () => {
   );
 };
 
+/** Builds the initial undo-history snapshot for either native DAW or browser preview mode. */
 function createInitialSnapshot(
   isNativeHost: boolean,
-  isMidiFx: boolean,
   initialCcTargets: StripCcTarget[]
 ): DesignSnapshot {
   const baseParams = createDefaultParams();
@@ -190,15 +190,6 @@ function createInitialSnapshot(
   }
 
   const lfos = createInitialLfos(isNativeHost);
-  if (isNativeHost && isMidiFx && initialCcTargets.length > 0) {
-    // In Logic Pro MIDI FX mode, start LFO 1 targeting the first MIDI CC target (Filter Cutoff CC 74)
-    lfos[0] = {
-      ...lfos[0],
-      internalFunction: 'none',
-      targetParamId: initialCcTargets[0].id,
-      enabled: true,
-    };
-  }
 
   return {
     lfos,
@@ -232,7 +223,6 @@ function createInitialSnapshot(
 export default function App() {
   const isNativeHost = useMemo(() => isNativeJuceHost(), []);
   const initialHostInfo = useMemo(() => getNativeHostInfo(), []);
-  const [isMidiFx, setIsMidiFx] = useState<boolean>(Boolean(initialHostInfo?.isMidiFx));
   const manufacturerLabel = (initialHostInfo?.manufacturer || 'Daz Corp').toUpperCase();
 
   const [stripCcTargets, setStripCcTargets] = useState<StripCcTarget[]>(() =>
@@ -251,7 +241,7 @@ export default function App() {
     endGesture,
     undo,
     redo,
-  } = useDesignHistory(() => createInitialSnapshot(isNativeHost, isMidiFx, stripCcTargets));
+  } = useDesignHistory(() => createInitialSnapshot(isNativeHost, stripCcTargets));
 
   const {
     lfos,
@@ -352,9 +342,6 @@ export default function App() {
     nativeReady()
       .then((res) => {
         if (cancelled) return;
-        if (res.hostInfo && typeof res.hostInfo.isMidiFx === 'boolean') {
-          setIsMidiFx(res.hostInfo.isMidiFx);
-        }
         if (res.bpm >= 40 && res.bpm <= 240) {
           setNativeHostBpm(Math.round(res.bpm * 10) / 10);
         }
@@ -1011,10 +998,10 @@ export default function App() {
               <header className="brushed-steel-panel relative flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#090b0e] px-5 py-3.5 text-[#101318] sm:px-7">
                 <div className="flex items-baseline gap-3 whitespace-nowrap shrink-0">
                   <h1 className="steel-engraved text-xl font-bold tracking-[0.17em] text-[#0d1015]">
-                    {isMidiFx ? 'LFO LENS MIDI' : 'LFO LENS'}
+                    LFO LENS
                   </h1>
                   <span className="steel-engraved font-mono text-[11px] font-semibold tracking-[0.12em] text-[#282e38]">
-                    {isMidiFx ? `AU MIDI FX · ${manufacturerLabel}` : `VST3 · AU · ${manufacturerLabel}`}
+                    VST3 · AU · {manufacturerLabel}
                   </span>
                 </div>
 
@@ -1110,7 +1097,6 @@ export default function App() {
               params={params}
               lfos={lfos}
               selectedLfoId={selectedLfoId}
-              isMidiFx={isMidiFx}
               isDraggingMod={dragState !== null}
               hoveredParamId={dragState?.hoveredParamId ?? null}
               learnActive={learnLfoId !== null}

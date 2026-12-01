@@ -1,4 +1,4 @@
-name: Build macOS Installer (.pkg — AU, MIDI FX & VST3)
+name: Build macOS Installer (.pkg — AU & VST3)
 
 on:
   push:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   build-macos-pkg:
-    name: Build Universal AU, MIDI FX & VST3 macOS .pkg
+    name: Build Universal AU & VST3 macOS .pkg
     runs-on: macos-15
 
     steps:
@@ -64,11 +64,11 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="11.0"
 
-      - name: Build AU, MIDI FX AU, and VST3 plugin targets
+      - name: Build AU and VST3 plugin targets
         run: |
           cmake --build "${CMAKE_BUILD_DIR}" --config Release --parallel
 
-      - name: Locate built AU, MIDI FX AU, and VST3 bundles
+      - name: Locate built AU and VST3 bundles
         id: locate
         shell: bash
         run: |
@@ -77,27 +77,19 @@ jobs:
             AU_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "LFO Lens.component" | head -n 1)
           fi
 
-          AU_MIDI_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -path "*/Release/*" -type d -name "LFO Lens MIDI.component" | head -n 1)
-          if [[ -z "${AU_MIDI_BUNDLE}" ]]; then
-            AU_MIDI_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "LFO Lens MIDI.component" | head -n 1)
-          fi
-
           VST3_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -path "*/Release/*" -type d -name "LFO Lens.vst3" | head -n 1)
           if [[ -z "${VST3_BUNDLE}" ]]; then
             VST3_BUNDLE=$(find "${CMAKE_BUILD_DIR}" -type d -name "LFO Lens.vst3" | head -n 1)
           fi
 
-          if [[ -z "${AU_BUNDLE}" || -z "${AU_MIDI_BUNDLE}" || -z "${VST3_BUNDLE}" ]]; then
-            echo "Error: Could not locate all plugin bundles (AU, MIDI FX AU, VST3) in ${CMAKE_BUILD_DIR}."
-            find "${CMAKE_BUILD_DIR}" -maxdepth 5 -type d \( -name "*.component" -o -name "*.vst3" \)
+          if [[ -z "${AU_BUNDLE}" || -z "${VST3_BUNDLE}" ]]; then
+            echo "Error: Could not locate both .component (AU) and .vst3 (VST3) bundles in ${CMAKE_BUILD_DIR}."
             exit 1
           fi
 
           echo "au_bundle=${AU_BUNDLE}" >> "$GITHUB_OUTPUT"
-          echo "au_midi_bundle=${AU_MIDI_BUNDLE}" >> "$GITHUB_OUTPUT"
           echo "vst3_bundle=${VST3_BUNDLE}" >> "$GITHUB_OUTPUT"
           echo "Found AU: ${AU_BUNDLE}"
-          echo "Found MIDI FX AU: ${AU_MIDI_BUNDLE}"
           echo "Found VST3: ${VST3_BUNDLE}"
 
       - name: Import Apple Signing Certificates (optional — skipped if secrets not set)
@@ -129,7 +121,7 @@ jobs:
 
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" build.keychain
 
-      - name: Codesign AU, MIDI FX AU, and VST3 bundles (if certificate configured)
+      - name: Codesign AU and VST3 bundles (if certificate configured)
         env:
           SIGN_ID: ${{ secrets.MACOS_APP_SIGN_IDENTITY }}
         run: |
@@ -137,30 +129,26 @@ jobs:
             echo "Skipping codesign (MACOS_APP_SIGN_IDENTITY secret not set)."
             exit 0
           fi
-          for BUNDLE in "${{ steps.locate.outputs.au_bundle }}" "${{ steps.locate.outputs.au_midi_bundle }}" "${{ steps.locate.outputs.vst3_bundle }}"; do
+          for BUNDLE in "${{ steps.locate.outputs.au_bundle }}" "${{ steps.locate.outputs.vst3_bundle }}"; do
             codesign --force --deep --options runtime --timestamp --sign "${SIGN_ID}" "${BUNDLE}"
             codesign --verify --deep --strict --verbose=2 "${BUNDLE}"
           done
 
-      - name: Build safe non-destructive component packages and macOS .pkg
+      - name: Build safe non-destructive component packages (AU + VST3) and macOS .pkg
         env:
           VERSION: ${{ steps.version.outputs.value }}
           INSTALLER_SIGN_ID: ${{ secrets.MACOS_INSTALLER_SIGN_IDENTITY }}
           AU_BUNDLE: ${{ steps.locate.outputs.au_bundle }}
-          AU_MIDI_BUNDLE: ${{ steps.locate.outputs.au_midi_bundle }}
           VST3_BUNDLE: ${{ steps.locate.outputs.vst3_bundle }}
         run: |
           mkdir -p "${ARTIFACTS_OUT}/stage-au"
-          mkdir -p "${ARTIFACTS_OUT}/stage-au-midi"
           mkdir -p "${ARTIFACTS_OUT}/stage-vst3"
           mkdir -p "${ARTIFACTS_OUT}/components"
 
           AU_NAME=$(basename "${AU_BUNDLE}")
-          AU_MIDI_NAME=$(basename "${AU_MIDI_BUNDLE}")
           VST3_NAME=$(basename "${VST3_BUNDLE}")
 
           cp -R "${AU_BUNDLE}" "${ARTIFACTS_OUT}/stage-au/${AU_NAME}"
-          cp -R "${AU_MIDI_BUNDLE}" "${ARTIFACTS_OUT}/stage-au-midi/${AU_MIDI_NAME}"
           cp -R "${VST3_BUNDLE}" "${ARTIFACTS_OUT}/stage-vst3/${VST3_NAME}"
 
           configure_component_plist() {
@@ -183,7 +171,6 @@ jobs:
           }
 
           configure_component_plist "${ARTIFACTS_OUT}/stage-au" "${ARTIFACTS_OUT}/au-components.plist"
-          configure_component_plist "${ARTIFACTS_OUT}/stage-au-midi" "${ARTIFACTS_OUT}/au-midi-components.plist"
           configure_component_plist "${ARTIFACTS_OUT}/stage-vst3" "${ARTIFACTS_OUT}/vst3-components.plist"
 
           pkgbuild \
@@ -193,14 +180,6 @@ jobs:
             --version "${VERSION}" \
             --install-location "/Library/Audio/Plug-Ins/Components" \
             "${ARTIFACTS_OUT}/components/LFO_Lens_AU.pkg"
-
-          pkgbuild \
-            --root "${ARTIFACTS_OUT}/stage-au-midi" \
-            --component-plist "${ARTIFACTS_OUT}/au-midi-components.plist" \
-            --identifier "${BUNDLE_ID_BASE}.midifx.au.pkg" \
-            --version "${VERSION}" \
-            --install-location "/Library/Audio/Plug-Ins/Components" \
-            "${ARTIFACTS_OUT}/components/LFO_Lens_MIDI_FX_AU.pkg"
 
           pkgbuild \
             --root "${ARTIFACTS_OUT}/stage-vst3" \
@@ -225,7 +204,6 @@ jobs:
           }
 
           verify_bom_single_bundle "${ARTIFACTS_OUT}/components/LFO_Lens_AU.pkg" "${ARTIFACTS_OUT}/verify-au" "${AU_NAME}"
-          verify_bom_single_bundle "${ARTIFACTS_OUT}/components/LFO_Lens_MIDI_FX_AU.pkg" "${ARTIFACTS_OUT}/verify-au-midi" "${AU_MIDI_NAME}"
           verify_bom_single_bundle "${ARTIFACTS_OUT}/components/LFO_Lens_VST3.pkg" "${ARTIFACTS_OUT}/verify-vst3" "${VST3_NAME}"
 
           cat <<EOF > "${ARTIFACTS_OUT}/distribution.xml"
@@ -237,20 +215,15 @@ jobs:
             <options customize="always" require-scripts="false" hostArchitectures="arm64,x86_64"/>
             <choices-outline>
               <line choice="choice_au"/>
-              <line choice="choice_au_midi"/>
               <line choice="choice_vst3"/>
             </choices-outline>
-            <choice id="choice_au" title="${PLUGIN_NAME} Audio FX (AU)" description="Installs ${AU_NAME} into /Library/Audio/Plug-Ins/Components without modifying other plugins." selected="true">
+            <choice id="choice_au" title="${PLUGIN_NAME} Audio Unit (AU)" description="Installs ${AU_NAME} into /Library/Audio/Plug-Ins/Components without modifying other plugins." selected="true">
               <pkg-ref id="${BUNDLE_ID_BASE}.au.pkg"/>
-            </choice>
-            <choice id="choice_au_midi" title="${PLUGIN_NAME} MIDI FX (AU — Logic Pro Strip)" description="Installs ${AU_MIDI_NAME} into /Library/Audio/Plug-Ins/Components for Logic Pro MIDI FX slots above any instrument." selected="true">
-              <pkg-ref id="${BUNDLE_ID_BASE}.midifx.au.pkg"/>
             </choice>
             <choice id="choice_vst3" title="${PLUGIN_NAME} VST3" description="Installs ${VST3_NAME} into /Library/Audio/Plug-Ins/VST3 without modifying other plugins." selected="true">
               <pkg-ref id="${BUNDLE_ID_BASE}.vst3.pkg"/>
             </choice>
             <pkg-ref id="${BUNDLE_ID_BASE}.au.pkg" version="${VERSION}">LFO_Lens_AU.pkg</pkg-ref>
-            <pkg-ref id="${BUNDLE_ID_BASE}.midifx.au.pkg" version="${VERSION}">LFO_Lens_MIDI_FX_AU.pkg</pkg-ref>
             <pkg-ref id="${BUNDLE_ID_BASE}.vst3.pkg" version="${VERSION}">LFO_Lens_VST3.pkg</pkg-ref>
           </installer-gui-script>
           EOF

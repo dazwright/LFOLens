@@ -1,6 +1,5 @@
 export interface NativeHostInfo {
   nativeHost: boolean;
-  isMidiFx: boolean;
   manufacturer: string;
   pluginName: string;
   platform: string;
@@ -50,6 +49,7 @@ export interface NativeModFrame {
   gateFloor: number;
   panPos: number;
   panWidth: number;
+  lfoOutputs: number[];
   midiTargets: NativeMidiTargetFrame[];
 }
 
@@ -66,16 +66,19 @@ interface JuceWindow extends Window {
   };
 }
 
+/** Returns the injected JUCE 8 WebView backend bridge when running inside the native plugin. */
 function getJuceBackend(): JuceBackend | null {
   if (typeof window === 'undefined') return null;
   const w = window as JuceWindow;
   return w.__JUCE__?.backend ?? null;
 }
 
+/** Returns true when the UI is hosted inside the native JUCE AU/VST3 plugin WebView. */
 export function isNativeJuceHost(): boolean {
   return getJuceBackend() !== null;
 }
 
+/** Reads static plugin metadata injected by the native JUCE host at startup. */
 export function getNativeHostInfo(): NativeHostInfo | null {
   if (typeof window === 'undefined') return null;
   const w = window as JuceWindow;
@@ -84,7 +87,6 @@ export function getNativeHostInfo(): NativeHostInfo | null {
     const obj = raw as Partial<NativeHostInfo>;
     return {
       nativeHost: true,
-      isMidiFx: Boolean(obj.isMidiFx),
       manufacturer: obj.manufacturer || 'Daz Corp',
       pluginName: obj.pluginName || 'LFO Lens',
       platform: obj.platform || 'Desktop',
@@ -93,7 +95,6 @@ export function getNativeHostInfo(): NativeHostInfo | null {
   if (w.__JUCE__?.backend) {
     return {
       nativeHost: true,
-      isMidiFx: false,
       manufacturer: 'Daz Corp',
       pluginName: 'LFO Lens',
       platform: 'Desktop',
