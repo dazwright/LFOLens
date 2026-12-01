@@ -34,6 +34,8 @@ export type PlayPattern = 'chords' | 'arp' | 'drone' | 'manual';
 
 export type InternalFunctionType = 'none' | 'filter' | 'gate' | 'pan';
 
+export type LfoDirection = 'forward' | 'reverse' | 'pingpong';
+
 export interface ControlPoint {
   x: number; // 0..1
   y: number; // -1..1
@@ -63,14 +65,15 @@ export interface LfoSlot {
   phase: number; // 0..360 deg
   smooth: number; // 0..1
   bipolar: boolean;
-  // ADS Envelope Shaping (normalized 0..1)
-  attack: number; // 0..1 -> 0ms..2400ms
-  decay: number; // 0..1 -> 30ms..3000ms
-  sustain: number; // 0..1 -> 0%..100%
+  // Playback direction: Forward, Reverse, or Ping Pong
+  direction: LfoDirection;
+  // Serum 2-style Delay & Rise fade-in envelope (normalized 0..1 -> 0ms..4000ms)
+  delay: number; // 0..1 -> 0ms..4000ms hold before modulation starts
+  rise: number; // 0..1 -> 0ms..4000ms smooth ramp up to 100% depth
   envRetrig: boolean;
   // Optional Internal Function assignment (Filter / Gate / Pan)
   internalFunction: InternalFunctionType;
-  // Modulation Target ID (internal or external strip parameter)
+  // Modulation Target ID (external strip parameter or internal LFO morph/xfade)
   targetParamId: string | null;
   // Deliberate adjustable pointer nodes for Custom mode (Shape A)
   customNodes: ControlPoint[];

@@ -127,9 +127,9 @@ function snapshotsEqual(a: DesignSnapshot, b: DesignSnapshot): boolean {
         la.phase !== lb.phase ||
         la.smooth !== lb.smooth ||
         la.bipolar !== lb.bipolar ||
-        la.attack !== lb.attack ||
-        la.decay !== lb.decay ||
-        la.sustain !== lb.sustain ||
+        la.direction !== lb.direction ||
+        la.delay !== lb.delay ||
+        la.rise !== lb.rise ||
         la.envRetrig !== lb.envRetrig ||
         la.internalFunction !== lb.internalFunction ||
         la.targetParamId !== lb.targetParamId ||

@@ -122,9 +122,14 @@ function loadSavedLfos(initialCcTargets: StripCcTarget[]): LfoSlot[] {
         phase: typeof saved.phase === 'number' ? clamp(saved.phase, 0, 360) : base.phase,
         smooth: typeof saved.smooth === 'number' ? clamp(saved.smooth, 0, 1) : base.smooth,
         bipolar: typeof saved.bipolar === 'boolean' ? saved.bipolar : base.bipolar,
-        attack: typeof saved.attack === 'number' ? clamp(saved.attack, 0, 1) : base.attack,
-        decay: typeof saved.decay === 'number' ? clamp(saved.decay, 0, 1) : base.decay,
-        sustain: typeof saved.sustain === 'number' ? clamp(saved.sustain, 0, 1) : base.sustain,
+        direction:
+          saved.direction === 'forward' ||
+          saved.direction === 'reverse' ||
+          saved.direction === 'pingpong'
+            ? saved.direction
+            : base.direction,
+        delay: typeof saved.delay === 'number' ? clamp(saved.delay, 0, 1) : base.delay,
+        rise: typeof saved.rise === 'number' ? clamp(saved.rise, 0, 1) : base.rise,
         envRetrig: typeof saved.envRetrig === 'boolean' ? saved.envRetrig : base.envRetrig,
         internalFunction: 'none',
         targetParamId,
@@ -901,7 +906,7 @@ export default function App() {
       }
 
       const lfoMatch =
-        /^lfo\.([1-6])\.(attack|decay|sustain|rate|depth|phase|smooth|morph|xfade)$/.exec(
+        /^lfo\.([1-6])\.(delay|rise|rate|depth|phase|smooth|morph|xfade)$/.exec(
           controlId
         );
       if (lfoMatch) {
@@ -914,12 +919,10 @@ export default function App() {
             lfos: prev.lfos.map((slot) => {
               if (slot.id !== lfoId) return slot;
               switch (field) {
-                case 'attack':
-                  return { ...slot, attack: Number(clamped.toFixed(3)) };
-                case 'decay':
-                  return { ...slot, decay: Number(clamped.toFixed(3)) };
-                case 'sustain':
-                  return { ...slot, sustain: Number(clamped.toFixed(3)) };
+                case 'delay':
+                  return { ...slot, delay: Number(clamped.toFixed(3)) };
+                case 'rise':
+                  return { ...slot, rise: Number(clamped.toFixed(3)) };
                 case 'rate': {
                   if (slot.syncMode) {
                     return { ...slot, syncDivision: normToSyncDivision(clamped) };

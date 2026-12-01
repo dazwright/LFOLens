@@ -1,10 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   AudioWaveform,
-  Pause,
   Pencil,
-  Play,
   Plus,
   RotateCcw,
   Snowflake,
@@ -55,7 +52,8 @@ interface LensOscilloscopeProps {
 }
 
 const PAD_X = 20;
-const PAD_Y = 16;
+const PAD_Y = 10;
+const PLOT_Y_AMP = 0.485; // Near full-height vertical span so ±100% depth fills the CRT glass
 const GRAB_RADIUS_PX = 14;
 const DRAG_DEADZONE_PX = 4;
 const DRAG_SENSITIVITY = 0.65; // Calm, weighted precision movement (less sensitive)
@@ -93,11 +91,6 @@ function nudgeOffDiscontinuity(x: number, waveform: WaveformType): number {
 
 const GHOST_BINS = 144;
 const GHOST_CYCLES = 3;
-const SCOPE_BUFFER_SIZE = 2048;
-const MOD_HISTORY_LEN = 300; // ~5s rolling high-res modulation layering history at 60fps
-const SCOPE_TIMEBASES = [10, 25, 42] as const;
-type ScopeTimebaseMs = (typeof SCOPE_TIMEBASES)[number];
-type DisplayTab = 'lfo' | 'oscilloscope';
 
 interface GhostCycleSnapshot {
   samples: Float32Array;
@@ -167,12 +160,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
   onEndGesture,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [displayTab, setDisplayTab] = useState<DisplayTab>('lfo');
   const [drawMode, setDrawMode] = useState<boolean>(false);
-  const [scopeTimebaseMs, setScopeTimebaseMs] = useState<ScopeTimebaseMs>(25);
-  const [scopeTrigger, setScopeTrigger] = useState<boolean>(true);
-  const [showModLayers, setShowModLayers] = useState<boolean>(true);
-  const [scopeFrozen, setScopeFrozen] = useState<boolean>(false);
   const [showAllOverlay, setShowAllOverlay] = useState(false);
   const [showGhosting, setShowGhosting] = useState(true);
   const [hoveredNodeIdx, setHoveredNodeIdx] = useState<number | null>(null);
@@ -187,20 +175,6 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
   const drawDirtyRef = useRef<boolean>(false);
 
   const ghostTrackersRef = useRef<Record<number, LfoGhostTracker>>({});
-  const scopeBufLRef = useRef<Float32Array<ArrayBuffer>>(
-    new Float32Array(new ArrayBuffer(SCOPE_BUFFER_SIZE * 4))
-  );
-  const scopeBufRRef = useRef<Float32Array<ArrayBuffer>>(
-    new Float32Array(new ArrayBuffer(SCOPE_BUFFER_SIZE * 4))
-  );
-  const scopeMetaRef = useRef<{ active: boolean; sampleRate: number; peakDb: number; rmsDb: number }>({
-    active: false,
-    sampleRate: 48000,
-    peakDb: -96,
-    rmsDb: -96,
-  });
-  const modHistoryRef = useRef<Record<number, Float32Array>>({});
-  const modHistoryHeadRef = useRef<number>(0);
 
   const dragOriginRef = useRef<{
     clientX: number;
@@ -235,12 +209,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
   const bpmRef = useRef(bpm);
   const selectedIdRef = useRef(selectedLfoId);
   const editingSlotRef = useRef(editingShapeSlot);
-  const displayTabRef = useRef<DisplayTab>(displayTab);
   const drawModeRef = useRef<boolean>(drawMode);
-  const scopeTimebaseRef = useRef<ScopeTimebaseMs>(scopeTimebaseMs);
-  const scopeTriggerRef = useRef<boolean>(scopeTrigger);
-  const showModLayersRef = useRef<boolean>(showModLayers);
-  const scopeFrozenRef = useRef<boolean>(scopeFrozen);
   const overlayRef = useRef(showAllOverlay);
   const ghostingRef = useRef(showGhosting);
   const bypassedRef = useRef(bypassed);
@@ -259,15 +228,12 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
     bpmRef.current = bpm;
   }, [bpm]);
   useEffect(() => {
-    displayTabRef.current = displayTab;
-  }, [displayTab]);
-  useEffect(() => {
     if (crtFirstRenderRef.current) {
       crtFirstRenderRef.current = false;
       return;
     }
     setCrtSettleTick((n) => n + 1);
-  }, [selectedLfoId, displayTab]);
+  }, [selectedLfoId]);
   useEffect(() => {
     drawModeRef.current = drawMode;
     if (!drawMode) {
@@ -294,18 +260,6 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
       }
     };
   }, []);
-  useEffect(() => {
-    scopeTimebaseRef.current = scopeTimebaseMs;
-  }, [scopeTimebaseMs]);
-  useEffect(() => {
-    scopeTriggerRef.current = scopeTrigger;
-  }, [scopeTrigger]);
-  useEffect(() => {
-    showModLayersRef.current = showModLayers;
-  }, [showModLayers]);
-  useEffect(() => {
-    scopeFrozenRef.current = scopeFrozen;
-  }, [scopeFrozen]);
   useEffect(() => {
     bypassedRef.current = bypassed;
   }, [bypassed]);
@@ -365,7 +319,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
     const screenX = nodePhaseToScreenX(node.x, phaseOffset, isCustomEndpoint);
     return {
       cx: PAD_X + screenX * plotW,
-      cy: midY - node.y * (plotH * 0.44),
+      cy: midY - node.y * (plotH * PLOT_Y_AMP),
     };
   };
 
@@ -444,257 +398,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
       const isBypassed = bypassedRef.current;
       const globalMult = modDepthMultRef.current;
 
-      // Always record live layered modulation telemetry into rolling ring buffers (even while on LFO tab)
-      if (!scopeFrozenRef.current) {
-        const head = (modHistoryHeadRef.current + 1) % MOD_HISTORY_LEN;
-        modHistoryHeadRef.current = head;
-        for (const slot of allLfos) {
-          let buf = modHistoryRef.current[slot.id];
-          if (!buf) {
-            buf = new Float32Array(MOD_HISTORY_LEN);
-            modHistoryRef.current[slot.id] = buf;
-          }
-          const hDepth =
-            (audioEngine.telemetry.lfoHumanizeDepthFactor[slot.id] ?? 1) *
-            (audioEngine.telemetry.lfoCrossModDepthFactor[slot.id] ?? 1);
-          const layeredVal =
-            (audioEngine.telemetry.lfoOutputs[slot.id] ?? 0) *
-            slot.depth *
-            hDepth *
-            globalMult;
-          buf[head] = clamp(layeredVal, -1, 1);
-        }
-      }
-
-      // DEDICATED HIGH-RESOLUTION TIME-DOMAIN OSCILLOSCOPE VIEW MODE
-      if (displayTabRef.current === 'oscilloscope') {
-        const scopeL = scopeBufLRef.current;
-        const scopeR = scopeBufRRef.current;
-        if (!scopeFrozenRef.current) {
-          const freshMeta = audioEngine.readTimeDomainScope(scopeL, scopeR);
-          scopeMetaRef.current.active = freshMeta.active;
-          scopeMetaRef.current.sampleRate = freshMeta.sampleRate;
-          scopeMetaRef.current.peakDb = freshMeta.peakDb;
-          scopeMetaRef.current.rmsDb = freshMeta.rmsDb;
-        }
-        const meta = scopeMetaRef.current;
-        const tbMs = scopeTimebaseRef.current;
-        const flickerJitter = isBypassed
-          ? Math.sin(performance.now() * 0.043) * Math.sin(performance.now() * 0.017) * 1.2
-          : 0;
-
-        // 1. Precision Tektronix 10x8 CRT Graticule with fine 0.2-division center axis ticks
-        ctx.strokeStyle = 'rgba(135, 205, 175, 0.09)';
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 10; i++) {
-          const x = PAD_X + (plotW * i) / 10;
-          ctx.beginPath();
-          ctx.moveTo(x, PAD_Y);
-          ctx.lineTo(x, PAD_Y + plotH);
-          ctx.stroke();
-        }
-        for (let j = 0; j <= 8; j++) {
-          const y = PAD_Y + (plotH * j) / 8;
-          ctx.beginPath();
-          ctx.moveTo(PAD_X, y);
-          ctx.lineTo(PAD_X + plotW, y);
-          ctx.stroke();
-        }
-
-        // Center 0V axis & calibration hash marks
-        ctx.strokeStyle = 'rgba(155, 225, 192, 0.24)';
-        ctx.beginPath();
-        ctx.moveTo(PAD_X, midY);
-        ctx.lineTo(PAD_X + plotW, midY);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(155, 225, 192, 0.2)';
-        for (let i = 0; i <= 50; i++) {
-          const x = PAD_X + (plotW * i) / 50;
-          const tickH = i % 5 === 0 ? 4.5 : 2.2;
-          ctx.beginPath();
-          ctx.moveTo(x, midY - tickH);
-          ctx.lineTo(x, midY + tickH);
-          ctx.stroke();
-        }
-        for (let j = 0; j <= 40; j++) {
-          const y = PAD_Y + (plotH * j) / 40;
-          const tickW = j % 5 === 0 ? 4.5 : 2.2;
-          const cx = PAD_X + plotW / 2;
-          ctx.beginPath();
-          ctx.moveTo(cx - tickW, y);
-          ctx.lineTo(cx + tickW, y);
-          ctx.stroke();
-        }
-
-        // Left voltage scale markers (+1.0, 0.0, -1.0)
-        ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillStyle = 'rgba(145, 190, 170, 0.55)';
-        ctx.fillText('+1.0', PAD_X + 4, PAD_Y + 10);
-        ctx.fillText(' 0.0', PAD_X + 4, midY - 4);
-        ctx.fillText('-1.0', PAD_X + 4, PAD_Y + plotH - 4);
-
-        // 2. Real-time rolling Modulation Layering traces (all active LFOs + highlighted selected LFO)
-        if (showModLayersRef.current) {
-          const head = modHistoryHeadRef.current;
-
-          for (const slot of allLfos) {
-            if (!slot.enabled || slot.id === current.id) continue;
-            const buf = modHistoryRef.current[slot.id];
-            if (!buf) continue;
-            ctx.beginPath();
-            for (let i = 0; i < MOD_HISTORY_LEN; i++) {
-              const idx = (head + 1 + i) % MOD_HISTORY_LEN;
-              const x = PAD_X + (i / (MOD_HISTORY_LEN - 1)) * plotW;
-              const y = midY - buf[idx] * (plotH * 0.43) + flickerJitter;
-              if (i === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = slot.accentHex;
-            ctx.globalAlpha = 0.24;
-            ctx.lineWidth = 1.15;
-            ctx.stroke();
-          }
-
-          // Primary selected LFO final layered modulation trajectory (Morph + XFade + Quantize + Humanize + ADS + Global)
-          const selBuf = modHistoryRef.current[current.id];
-          if (selBuf) {
-            ctx.beginPath();
-            for (let i = 0; i < MOD_HISTORY_LEN; i++) {
-              const idx = (head + 1 + i) % MOD_HISTORY_LEN;
-              const x = PAD_X + (i / (MOD_HISTORY_LEN - 1)) * plotW;
-              const y = midY - selBuf[idx] * (plotH * 0.43) + flickerJitter;
-              if (i === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = current.accentHex;
-            ctx.globalAlpha = meta.active ? 0.62 : 0.9;
-            ctx.lineWidth = 1.65;
-            ctx.setLineDash([4, 3]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            const latestVal = selBuf[head];
-            const leadX = PAD_X + plotW;
-            const leadY = midY - latestVal * (plotH * 0.43) + flickerJitter;
-            ctx.beginPath();
-            ctx.fillStyle = current.accentHex;
-            ctx.globalAlpha = 0.95;
-            ctx.arc(leadX, leadY, 3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.globalAlpha = 1;
-        }
-
-        // 3. High-Resolution Stereo Final Audio Output Waveforms (CH1 Left + CH2 Right)
-        const visibleSamples = Math.max(
-          128,
-          Math.min(SCOPE_BUFFER_SIZE - 1, Math.round((tbMs / 1000) * meta.sampleRate))
-        );
-
-        let triggerIdx = 0;
-        if (scopeTriggerRef.current && meta.active) {
-          const maxSearch = Math.max(1, SCOPE_BUFFER_SIZE - visibleSamples - 1);
-          let bestSlope = -1;
-          for (let i = 1; i < maxSearch; i++) {
-            if (scopeL[i - 1] < 0 && scopeL[i] >= 0) {
-              const slope = scopeL[i] - scopeL[i - 1];
-              if (slope > 0.002) {
-                triggerIdx = i;
-                bestSlope = slope;
-                break;
-              }
-              if (slope > bestSlope) {
-                bestSlope = slope;
-                triggerIdx = i;
-              }
-            }
-          }
-        }
-
-        const displayGain = 1.28;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(PAD_X, PAD_Y, plotW, plotH);
-        ctx.clip();
-
-        // CH2 Right channel (cool brushed cyan trace revealing stereo pan & chorus modulation)
-        ctx.beginPath();
-        for (let i = 0; i < visibleSamples; i++) {
-          const sample = Math.max(-1, Math.min(1, scopeR[triggerIdx + i] * displayGain));
-          const x = PAD_X + (i / (visibleSamples - 1)) * plotW;
-          const y = midY - sample * (plotH * 0.45) + flickerJitter;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = meta.active ? '#7cc4e4' : 'rgba(124, 196, 228, 0.22)';
-        ctx.globalAlpha = meta.active ? 0.56 : 0.35;
-        ctx.lineWidth = 1.35;
-        ctx.stroke();
-
-        // CH1 Left channel (primary glowing Tektronix CRT phosphor mint beam)
-        ctx.beginPath();
-        for (let i = 0; i < visibleSamples; i++) {
-          const sample = Math.max(-1, Math.min(1, scopeL[triggerIdx + i] * displayGain));
-          const x = PAD_X + (i / (visibleSamples - 1)) * plotW;
-          const y = midY - sample * (plotH * 0.45) + flickerJitter;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.globalAlpha = isBypassed ? 0.72 : 1;
-        ctx.strokeStyle = meta.active ? '#6BD4A8' : 'rgba(107, 212, 168, 0.42)';
-        ctx.lineWidth = meta.active ? 2.1 : 1.4;
-        ctx.shadowColor = meta.active ? '#6BD4A8' : 'transparent';
-        ctx.shadowBlur = meta.active ? 10 : 0;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-
-        if (meta.active) {
-          ctx.lineTo(PAD_X + plotW, midY);
-          ctx.lineTo(PAD_X, midY);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(107, 212, 168, 0.08)';
-          ctx.fill();
-        }
-        ctx.restore();
-
-        // 4. Precision Corner CRT Engineering Telemetry
-        const activeLayerCount = allLfos.filter((l) => l.enabled).length;
-        const msPerDiv = (tbMs / 10).toFixed(1);
-        const pkTxt = meta.peakDb <= -90 ? '-∞' : meta.peakDb.toFixed(1);
-        const rmsTxt = meta.rmsDb <= -90 ? '-∞' : meta.rmsDb.toFixed(1);
-
-        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillStyle = 'rgba(165, 226, 200, 0.84)';
-        ctx.fillText(
-          `CH1 L (MINT) · CH2 R (CYAN) · ${msPerDiv} ms/div · ${
-            scopeTriggerRef.current ? 'TRIG AUTO' : 'FREE RUN'
-          }`,
-          PAD_X + 4,
-          PAD_Y - 7
-        );
-
-        const rightLabel = scopeFrozenRef.current
-          ? `HOLD · FROZEN · PK ${pkTxt} dB`
-          : `PK ${pkTxt} dB · RMS ${rmsTxt} dB · ${activeLayerCount}/6 MOD LAYERS`;
-        const rightW = ctx.measureText(rightLabel).width;
-        ctx.fillStyle = scopeFrozenRef.current ? '#F2A93B' : 'rgba(182, 208, 198, 0.8)';
-        ctx.fillText(rightLabel, PAD_X + plotW - rightW - 2, PAD_Y - 7);
-
-        if (!meta.active) {
-          const idleMsg = 'OUTPUT IDLE · AWAITING STEREO AUDIO SIGNAL';
-          ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-          const tw = ctx.measureText(idleMsg).width;
-          ctx.fillStyle = 'rgba(142, 178, 162, 0.65)';
-          ctx.fillText(idleMsg, PAD_X + (plotW - tw) / 2, PAD_Y + 24);
-        }
-
-        ctx.restore();
-        return;
-      }
-
-      // 1. Calibrated Tektronix / Hi-Fi CRT Graticule (LFO Display Mode)
+      // 1. Calibrated Tektronix / Hi-Fi CRT Graticule (LFO Display)
       ctx.strokeStyle = 'rgba(160, 200, 180, 0.08)';
       ctx.lineWidth = 1;
       for (let i = 0; i <= 8; i++) {
@@ -740,7 +444,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
         ctx.setLineDash([3, 4]);
         for (let lvl = -halfLevels; lvl <= halfLevels; lvl++) {
           if (lvl === 0) continue;
-          const y = midY - (lvl / halfLevels) * (plotH * 0.44);
+          const y = midY - (lvl / halfLevels) * (plotH * PLOT_Y_AMP);
           ctx.beginPath();
           ctx.moveTo(PAD_X, y);
           ctx.lineTo(PAD_X + plotW, y);
@@ -793,7 +497,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             const v = evaluateMorphedWaveform(lfo, t + phaseOff, 0, otherMorph);
             const x = PAD_X + t * plotW;
             const scaledV = clamp(v * lfo.depth * modDepthMultRef.current, -1, 1);
-            const y = midY - scaledV * (plotH * 0.44);
+            const y = midY - scaledV * (plotH * PLOT_Y_AMP);
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
@@ -880,7 +584,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
               ghostShape.warpNodes
             );
             const x = PAD_X + t * plotW;
-            const y = midY - v * (plotH * 0.44);
+            const y = midY - v * (plotH * PLOT_Y_AMP);
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
@@ -906,7 +610,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
                 editShape.warpNodes
               );
           const x = PAD_X + t * plotW;
-          const y = midY - v * (plotH * 0.44);
+          const y = midY - v * (plotH * PLOT_Y_AMP);
           if (i === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
@@ -931,7 +635,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
         for (let lvl = -halfLevels; lvl <= halfLevels; lvl++) {
           const normV = (lvl / halfLevels) * current.depth * modDepthMultRef.current * liveEnv;
           if (Math.abs(normV) > 1.01) continue;
-          const yTick = Math.round(midY - normV * (plotH * 0.44)) + 0.5;
+          const yTick = Math.round(midY - normV * (plotH * PLOT_Y_AMP)) + 0.5;
           ctx.beginPath();
           ctx.moveTo(PAD_X, yTick);
           ctx.lineTo(PAD_X + 6, yTick);
@@ -1062,7 +766,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           let prevGhostY = midY;
           for (let i = 0; i <= GHOST_BINS; i++) {
             const x = PAD_X + (i / GHOST_BINS) * plotW + shiftX;
-            const y = midY - snap.samples[i] * (plotH * 0.44) + shiftY + flickerJitter;
+            const y = midY - snap.samples[i] * (plotH * PLOT_Y_AMP) + shiftY + flickerJitter;
             if (i === 0) {
               ctx.moveTo(x, y);
             } else if (snap.quantized && Math.abs(y - prevGhostY) > 0.5) {
@@ -1128,7 +832,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             ) * sourceLiveEnv;
           const scaledSrc = clamp(srcV * current.depth * liveHumanizeDepth * globalMult, -1, 1);
           const x = PAD_X + t * plotW;
-          const y = midY - scaledSrc * (plotH * 0.44);
+          const y = midY - scaledSrc * (plotH * PLOT_Y_AMP);
           if (i === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
@@ -1202,7 +906,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
 
         const x = PAD_X + t * plotW;
         const clampedOut = clamp(combinedV * depthGainNoEnv, -1, 1);
-        const y = midY - clampedOut * (plotH * 0.44) + flickerJitter;
+        const y = midY - clampedOut * (plotH * PLOT_Y_AMP) + flickerJitter;
         if (i === 0) {
           ctx.moveTo(x, y);
         } else if (current.quantize && !hasActiveXfade && Math.abs(y - prevY) > 0.5) {
@@ -1234,7 +938,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           const isCustomEndpoint = editIsCustom && (idx === 0 || idx === editNodes.length - 1);
           const screenX = nodePhaseToScreenX(n.x, phaseOffset, isCustomEndpoint);
           const x = PAD_X + screenX * plotW;
-          const y = midY - n.y * (plotH * 0.44);
+          const y = midY - n.y * (plotH * PLOT_Y_AMP);
           const isHov = hoveredNodeRef.current === idx;
           const isSel = selectedNodeRef.current === idx;
           const isDrg = draggingNodeRef.current === idx;
@@ -1273,7 +977,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
         globalMult;
       const liveOut = Math.max(-1, Math.min(1, rawPlayOut));
       const playX = PAD_X + livePhase * plotW;
-      const playY = midY - liveOut * (plotH * 0.44);
+      const playY = midY - liveOut * (plotH * PLOT_Y_AMP);
 
       if (current.frozen) {
         // Horizontal sample-hold lock line across entire CRT width at the frozen modulation level
@@ -1368,7 +1072,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           const snappedY = quantizeOutputValue(rawY, qSteps);
           const colX = PAD_X + (colIdx / qSteps) * plotW;
           const colW = plotW / qSteps;
-          const snapPy = midY - snappedY * (plotH * 0.44);
+          const snapPy = midY - snappedY * (plotH * PLOT_Y_AMP);
 
           // Highlight active quantized step column
           ctx.fillStyle = 'rgba(107, 212, 168, 0.1)';
@@ -1392,7 +1096,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           ctx.fill();
         } else {
           const cx = PAD_X + screenX * plotW;
-          const cy = midY - rawY * (plotH * 0.44);
+          const cy = midY - rawY * (plotH * PLOT_Y_AMP);
           ctx.strokeStyle = 'rgba(242, 169, 59, 0.28)';
           ctx.lineWidth = 1;
           ctx.setLineDash([2, 3]);
@@ -1575,9 +1279,8 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
     scheduleDrawCommit(immediateCommit);
   };
 
-  // Intentional Pointer Interactions (Free-Hand Draw or Low-Sensitivity Pointer Sculpt, LFO Display tab only)
+  // Intentional Pointer Interactions (Free-Hand Draw or Low-Sensitivity Pointer Sculpt)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (displayTab !== 'lfo') return;
     if (e.button === 2) return;
 
     const canvas = canvasRef.current;
@@ -1590,7 +1293,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
       e.preventDefault();
       const { plotW, plotH, midY } = getPlotMetrics(rect);
       const screenX = Math.max(0, Math.min(0.9999, (localX - PAD_X) / plotW));
-      const rawY = Math.max(-1, Math.min(1, (midY - localY) / (plotH * 0.44)));
+      const rawY = Math.max(-1, Math.min(1, (midY - localY) / (plotH * PLOT_Y_AMP)));
 
       drawBufferRef.current = sampleShapeToDrawBuffer();
       isDrawingRef.current = true;
@@ -1644,10 +1347,10 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
     const localX = e.clientX - rect.left;
     const localY = e.clientY - rect.top;
 
-    if (displayTab === 'lfo' && drawMode) {
+    if (drawMode) {
       const { plotW, plotH, midY } = getPlotMetrics(rect);
       const screenX = clamp((localX - PAD_X) / plotW, 0, 0.9999);
-      const rawY = clamp((midY - localY) / (plotH * 0.44), -1, 1);
+      const rawY = clamp((midY - localY) / (plotH * PLOT_Y_AMP), -1, 1);
       drawCursorRef.current = { screenX, rawY };
 
       if (isDrawingRef.current) {
@@ -1689,7 +1392,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           : nextNodes[draggingIdx + 1].x - 0.035;
 
       const rawX = isLockedStart ? 0 : isLockedEnd ? 1 : origin.nodeX + (dxPx / plotW) * scale;
-      const rawY = origin.nodeY - (dyPx / (plotH * 0.44)) * scale;
+      const rawY = origin.nodeY - (dyPx / (plotH * PLOT_Y_AMP)) * scale;
 
       nextNodes[draggingIdx] = {
         x: Number(clamp(rawX, minX, maxX).toFixed(3)),
@@ -1752,7 +1455,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
 
   // Deliberate Double-Click places a new pointer EXACTLY ON the active shape curve (zero shape distortion)
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (displayTab !== 'lfo' || selectedLfo.stepSeqEnabled || drawMode) return;
+    if (selectedLfo.stepSeqEnabled || drawMode) return;
     if (activeNodes.length >= MAX_POINTERS) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1793,7 +1496,7 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (displayTab !== 'lfo' || selectedLfo.stepSeqEnabled) return;
+    if (selectedLfo.stepSeqEnabled) return;
     if (activeNodes.length === 0) return;
     e.preventDefault();
     const canvas = canvasRef.current;
@@ -1898,439 +1601,309 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
       : selectedNodeIdx >= 0 && selectedNodeIdx < activeNodes.length);
 
   const canResetPointers = isCustomMode || activeShape.warpNodes.length > 0;
-  const activeModLayerCount = lfos.filter((l) => l.enabled).length;
 
   return (
     <div className="flex flex-col gap-2">
-      {/* Top Display Mode Tabs (LFO DISPLAY / OSCILLOSCOPE) + Mode-Specific Controls */}
+      {/* Top LFO Display Readout & Sculpt Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Dual-Mode Hardware CRT Tab Switcher */}
-          <div
-            role="tablist"
-            aria-label="Main Display Mode"
-            className="inline-flex items-center overflow-hidden rounded-[3px] border border-[#343a46] bg-[#0e1014] p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={displayTab === 'lfo'}
-              onClick={() => setDisplayTab('lfo')}
-              className={`relative flex items-center gap-1.5 overflow-hidden rounded-[2px] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-[0.11em] transition-all duration-200 whitespace-nowrap ${
-                displayTab === 'lfo'
-                  ? 'bg-[#222731] text-[#f3f5f8] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'text-[#7f8794] hover:text-[#cfd5de]'
-              }`}
-            >
-              <span
-                className="lfo-tab-lamp pointer-events-none absolute inset-x-0 top-0 h-[2px] rounded-t-[2px]"
-                style={{
-                  backgroundColor: selectedLfo.accentHex,
-                  opacity: displayTab === 'lfo' ? 1 : 0,
-                  transform: displayTab === 'lfo' ? 'scaleX(1)' : 'scaleX(0.2)',
-                  boxShadow: displayTab === 'lfo' ? `0 0 8px ${selectedLfo.accentHex}88` : 'none',
-                }}
-              />
-              <AudioWaveform
-                className="h-3 w-3 shrink-0 transition-colors duration-200"
-                style={{ color: displayTab === 'lfo' ? selectedLfo.accentHex : '#7c838f' }}
-              />
-              <span>LFO DISPLAY</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={displayTab === 'oscilloscope'}
-              onClick={() => setDisplayTab('oscilloscope')}
-              className={`relative flex items-center gap-1.5 overflow-hidden rounded-[2px] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-[0.11em] transition-all duration-200 whitespace-nowrap ${
-                displayTab === 'oscilloscope'
-                  ? 'bg-[#1a2724] text-[#d9f7ea] shadow-[inset_0_1px_0_rgba(107,212,168,0.16)]'
-                  : 'text-[#7f8794] hover:text-[#cfd5de]'
-              }`}
-            >
-              <span
-                className="lfo-tab-lamp pointer-events-none absolute inset-x-0 top-0 h-[2px] rounded-t-[2px] bg-[#6BD4A8]"
-                style={{
-                  opacity: displayTab === 'oscilloscope' ? 1 : 0,
-                  transform: displayTab === 'oscilloscope' ? 'scaleX(1)' : 'scaleX(0.2)',
-                  boxShadow:
-                    displayTab === 'oscilloscope' ? '0 0 8px rgba(107, 212, 168, 0.55)' : 'none',
-                }}
-              />
-              <Activity
-                className={`h-3 w-3 shrink-0 transition-colors duration-200 ${
-                  displayTab === 'oscilloscope' ? 'text-[#6BD4A8]' : 'text-[#7c838f]'
-                }`}
-              />
-              <span>OSCILLOSCOPE</span>
-            </button>
+          <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#343a46] bg-[#161920] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-[0.11em] text-[#f3f5f8]">
+            <AudioWaveform
+              className="h-3 w-3 shrink-0"
+              style={{ color: selectedLfo.accentHex }}
+            />
+            <span>LFO DISPLAY</span>
           </div>
 
-          {displayTab === 'lfo' ? (
+          <span
+            className="font-mono text-xs font-semibold tracking-wider"
+            style={{ color: selectedLfo.accentHex }}
+          >
+            LFO 0{selectedLfo.id}
+          </span>
+          <span className="text-[#4a505b]" aria-hidden="true">
+            /
+          </span>
+          <span className="font-medium text-[#e0e4eb]">
+            {selectedLfo.stepSeqEnabled
+              ? `Step Seq (${selectedLfo.stepSeqLength} Steps)`
+              : selectedLfo.morph > 0.01 && selectedLfo.morph < 0.99
+                ? `${waveInfoA?.shortLabel} ↔ ${waveInfoB?.shortLabel} (${Math.round(selectedLfo.morph * 100)}%)`
+                : selectedLfo.morph >= 0.99
+                  ? waveInfoB?.label
+                  : waveInfoA?.label}
+          </span>
+          <span className="text-[#4a505b]" aria-hidden="true">
+            ·
+          </span>
+          <span className="font-mono tabular-nums text-[#969da8]">
+            {selectedLfo.syncMode
+              ? `DAW ${selectedLfo.syncDivision} @ ${bpm} BPM (${effHz.toFixed(2)} Hz)`
+              : `${effHz.toFixed(2)} Hz`}
+          </span>
+          {selectedLfo.direction !== 'forward' && (
             <>
-              <span
-                className="font-mono text-xs font-semibold tracking-wider"
-                style={{ color: selectedLfo.accentHex }}
-              >
-                LFO 0{selectedLfo.id}
-              </span>
-              <span className="text-[#4a505b]" aria-hidden="true">
-                /
-              </span>
-              <span className="font-medium text-[#e0e4eb]">
-                {selectedLfo.stepSeqEnabled
-                  ? `Step Seq (${selectedLfo.stepSeqLength} Steps)`
-                  : selectedLfo.morph > 0.01 && selectedLfo.morph < 0.99
-                    ? `${waveInfoA?.shortLabel} ↔ ${waveInfoB?.shortLabel} (${Math.round(selectedLfo.morph * 100)}%)`
-                    : selectedLfo.morph >= 0.99
-                      ? waveInfoB?.label
-                      : waveInfoA?.label}
-              </span>
               <span className="text-[#4a505b]" aria-hidden="true">
                 ·
               </span>
-              <span className="font-mono tabular-nums text-[#969da8]">
-                {selectedLfo.syncMode
-                  ? `DAW ${selectedLfo.syncDivision} @ ${bpm} BPM (${effHz.toFixed(2)} Hz)`
-                  : `${effHz.toFixed(2)} Hz`}
+              <span className="font-mono text-[11px] font-semibold tracking-wider text-[#8ee3f8]">
+                {selectedLfo.direction === 'reverse' ? 'REVERSE' : 'PING PONG'}
               </span>
-              <span className="text-[#4a505b]" aria-hidden="true">
-                ·
-              </span>
-              <span className="text-[11px] text-[#8d95a3]">
-                Target:{' '}
-                <strong className="font-medium text-[#eceff4]">
-                  {targetMeta ? `${targetMeta.pluginName} — ${targetMeta.name}` : 'Unassigned'}
-                </strong>
-              </span>
-              {selectedLfo.frozen && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tracking-wider text-[#7ce6ff]">
-                    FROZEN
-                  </span>
-                </>
-              )}
-              {selectedLfo.stepSeqEnabled && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums tracking-wider text-[#6BD4A8]">
-                    STEP SEQ · {selectedLfo.stepSeqLength}ST
-                  </span>
-                </>
-              )}
-              {selectedLfo.quantize && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums tracking-wider text-[#6BD4A8]">
-                    QUANT {selectedLfo.quantizeSteps}ST
-                  </span>
-                </>
-              )}
-              {selectedLfo.humanize && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tracking-wider text-amber-300">
-                    HUMANIZE
-                  </span>
-                </>
-              )}
-              {selectedLfo.phaseLock && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tracking-wider text-[#8BB8D6]">
-                    PHASE LOCK
-                  </span>
-                </>
-              )}
-              {selectedLfo.crossfadeSourceId !== null &&
-                selectedLfo.crossfadeSourceId !== selectedLfo.id &&
-                selectedLfo.crossfadeAmount > 0.005 && (
-                  <>
-                    <span className="text-[#4a505b]" aria-hidden="true">
-                      ·
-                    </span>
-                    <span
-                      className="font-mono text-[11px] font-semibold tabular-nums tracking-wider"
-                      style={{
-                        color:
-                          lfos.find((l) => l.id === selectedLfo.crossfadeSourceId)?.accentHex ??
-                          '#8BB8D6',
-                      }}
-                    >
-                      XFADE LFO 0{selectedLfo.crossfadeSourceId} ·{' '}
-                      {Math.round(selectedLfo.crossfadeAmount * 100)}%
-                    </span>
-                  </>
-                )}
-              {crossMod?.enabled && crossMod.targetLfoId === selectedLfo.id && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tracking-wider text-[#E07A5F]">
-                    XMOD L{crossMod.sourceLfoId}→
-                    {crossMod.targetParam === 'rate'
-                      ? 'FM RATE'
-                      : crossMod.targetParam === 'depth'
-                        ? 'AM DEPTH'
-                        : 'FM+AM'}
-                  </span>
-                </>
-              )}
-              {Math.abs(modDepthMultiplier - 1.0) >= 0.015 && (
-                <>
-                  <span className="text-[#4a505b]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums text-amber-400">
-                    MOD ×{modDepthMultiplier.toFixed(2)}
-                  </span>
-                </>
-              )}
             </>
-          ) : (
+          )}
+          <span className="text-[#4a505b]" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-[11px] text-[#8d95a3]">
+            Target:{' '}
+            <strong className="font-medium text-[#eceff4]">
+              {targetMeta ? `${targetMeta.pluginName} — ${targetMeta.name}` : 'Unassigned'}
+            </strong>
+          </span>
+          {selectedLfo.frozen && (
             <>
-              <span className="font-mono text-[11px] font-semibold tracking-wider text-[#6BD4A8]">
-                FINAL STEREO OUTPUT
-              </span>
               <span className="text-[#4a505b]" aria-hidden="true">
                 ·
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-[#969da8]">
-                2048-PT TIME-DOMAIN · {activeModLayerCount}/6 ACTIVE LFO LAYERS
+              <span className="font-mono text-[11px] font-semibold tracking-wider text-[#7ce6ff]">
+                FROZEN
+              </span>
+            </>
+          )}
+          {selectedLfo.stepSeqEnabled && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tabular-nums tracking-wider text-[#6BD4A8]">
+                STEP SEQ · {selectedLfo.stepSeqLength}ST
+              </span>
+            </>
+          )}
+          {selectedLfo.quantize && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tabular-nums tracking-wider text-[#6BD4A8]">
+                QUANT {selectedLfo.quantizeSteps}ST
+              </span>
+            </>
+          )}
+          {selectedLfo.humanize && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tracking-wider text-amber-300">
+                HUMANIZE
+              </span>
+            </>
+          )}
+          {selectedLfo.phaseLock && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tracking-wider text-[#8BB8D6]">
+                PHASE LOCK
+              </span>
+            </>
+          )}
+          {selectedLfo.crossfadeSourceId !== null &&
+            selectedLfo.crossfadeSourceId !== selectedLfo.id &&
+            selectedLfo.crossfadeAmount > 0.005 && (
+              <>
+                <span className="text-[#4a505b]" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className="font-mono text-[11px] font-semibold tabular-nums tracking-wider"
+                  style={{
+                    color:
+                      lfos.find((l) => l.id === selectedLfo.crossfadeSourceId)?.accentHex ??
+                      '#8BB8D6',
+                  }}
+                >
+                  XFADE LFO 0{selectedLfo.crossfadeSourceId} ·{' '}
+                  {Math.round(selectedLfo.crossfadeAmount * 100)}%
+                </span>
+              </>
+            )}
+          {crossMod?.enabled && crossMod.targetLfoId === selectedLfo.id && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tracking-wider text-[#E07A5F]">
+                XMOD L{crossMod.sourceLfoId}→
+                {crossMod.targetParam === 'rate'
+                  ? 'FM RATE'
+                  : crossMod.targetParam === 'depth'
+                    ? 'AM DEPTH'
+                    : 'FM+AM'}
+              </span>
+            </>
+          )}
+          {Math.abs(modDepthMultiplier - 1.0) >= 0.015 && (
+            <>
+              <span className="text-[#4a505b]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] font-semibold tabular-nums text-amber-400">
+                MOD ×{modDepthMultiplier.toFixed(2)}
               </span>
             </>
           )}
         </div>
 
-        {/* Mode-Specific Hardware Controls */}
-        {displayTab === 'lfo' ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={selectedLfo.frozen}
-              onClick={() => onToggleFreeze(selectedLfo.id)}
-              title={
-                selectedLfo.frozen
-                  ? `Release Freeze on LFO 0${selectedLfo.id} to resume live oscillation`
-                  : `Freeze LFO 0${selectedLfo.id} output at its current instantaneous value until manually released`
-              }
-              className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
-                selectedLfo.frozen
-                  ? 'border-[#5ec9e6]/85 bg-[#102833] text-[#9eeeff] shadow-[0_0_10px_rgba(94,201,230,0.28)]'
-                  : 'border-[#3e4450] bg-[#181b21] text-[#d8dce3] hover:border-[#7ce6ff]/70 hover:text-white'
+        {/* LFO Display Sculpt & Trail Controls */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={selectedLfo.frozen}
+            onClick={() => onToggleFreeze(selectedLfo.id)}
+            title={
+              selectedLfo.frozen
+                ? `Release Freeze on LFO 0${selectedLfo.id} to resume live oscillation`
+                : `Freeze LFO 0${selectedLfo.id} output at its current instantaneous value until manually released`
+            }
+            className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
+              selectedLfo.frozen
+                ? 'border-[#5ec9e6]/85 bg-[#102833] text-[#9eeeff] shadow-[0_0_10px_rgba(94,201,230,0.28)]'
+                : 'border-[#3e4450] bg-[#181b21] text-[#d8dce3] hover:border-[#7ce6ff]/70 hover:text-white'
+            }`}
+          >
+            <Snowflake
+              className={`h-3 w-3 shrink-0 ${
+                selectedLfo.frozen ? 'text-[#7ce6ff]' : 'text-[#8bb8d6]'
               }`}
-            >
-              <Snowflake
-                className={`h-3 w-3 shrink-0 ${
-                  selectedLfo.frozen ? 'text-[#7ce6ff]' : 'text-[#8bb8d6]'
-                }`}
-              />
-              <span>{selectedLfo.frozen ? 'FROZEN' : 'FREEZE'}</span>
-            </button>
+            />
+            <span>{selectedLfo.frozen ? 'FROZEN' : 'FREEZE'}</span>
+          </button>
 
-            <button
-              type="button"
-              aria-pressed={drawMode}
-              onClick={() => setDrawMode((prev) => !prev)}
-              title={
-                drawMode
-                  ? 'Exit Free-Hand Drawing Mode'
-                  : selectedLfo.quantize
-                    ? `Free-Hand Draw Mode — drag on CRT to paint custom curves snapped to the ${selectedLfo.quantizeSteps}-step Quantize grid`
-                    : 'Free-Hand Draw Mode — drag directly on the CRT display to sketch custom modulation curves'
-              }
-              className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
+          <button
+            type="button"
+            aria-pressed={drawMode}
+            onClick={() => setDrawMode((prev) => !prev)}
+            title={
+              drawMode
+                ? 'Exit Free-Hand Drawing Mode'
+                : selectedLfo.quantize
+                  ? `Free-Hand Draw Mode — drag on CRT to paint custom curves snapped to the ${selectedLfo.quantizeSteps}-step Quantize grid`
+                  : 'Free-Hand Draw Mode — drag directly on the CRT display to sketch custom modulation curves'
+            }
+            className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
+              drawMode
+                ? selectedLfo.quantize
+                  ? 'border-[#6BD4A8]/85 bg-[#122a22] text-[#d4faea] shadow-[0_0_10px_rgba(107,212,168,0.24)]'
+                  : 'border-amber-400/85 bg-amber-500/20 text-amber-100 shadow-[0_0_10px_rgba(242,169,59,0.22)]'
+                : 'border-[#3e4450] bg-[#181b21] text-[#d8dce3] hover:border-amber-400/70 hover:text-white'
+            }`}
+          >
+            <Pencil
+              className={`h-3 w-3 shrink-0 ${
                 drawMode
                   ? selectedLfo.quantize
-                    ? 'border-[#6BD4A8]/85 bg-[#122a22] text-[#d4faea] shadow-[0_0_10px_rgba(107,212,168,0.24)]'
-                    : 'border-amber-400/85 bg-amber-500/20 text-amber-100 shadow-[0_0_10px_rgba(242,169,59,0.22)]'
-                  : 'border-[#3e4450] bg-[#181b21] text-[#d8dce3] hover:border-amber-400/70 hover:text-white'
+                    ? 'text-[#6BD4A8]'
+                    : 'text-amber-300'
+                  : 'text-[#c2c9d4]'
               }`}
-            >
-              <Pencil
-                className={`h-3 w-3 shrink-0 ${
-                  drawMode
-                    ? selectedLfo.quantize
-                      ? 'text-[#6BD4A8]'
-                      : 'text-amber-300'
-                    : 'text-[#c2c9d4]'
-                }`}
-              />
-              <span>
-                {drawMode
-                  ? selectedLfo.quantize
-                    ? 'DRAW · GRID'
-                    : 'DRAW ON'
-                  : 'DRAW'}
-              </span>
-            </button>
+            />
+            <span>
+              {drawMode
+                ? selectedLfo.quantize
+                  ? 'DRAW · GRID'
+                  : 'DRAW ON'
+                : 'DRAW'}
+            </span>
+          </button>
 
-            {!selectedLfo.stepSeqEnabled && !drawMode && (
-              <>
+          {!selectedLfo.stepSeqEnabled && !drawMode && (
+            <>
+              <button
+                type="button"
+                onClick={handleAddPointerButton}
+                disabled={activeNodes.length >= MAX_POINTERS}
+                className="flex items-center gap-1 rounded-[3px] border border-[#3e4450] bg-[#181b21] px-2 py-1 font-mono text-[10px] font-medium text-[#d8dce3] transition-colors hover:border-[#aeb6c2] hover:text-white disabled:opacity-40 whitespace-nowrap"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{morphOpen ? `Add Pointer (${editingShapeSlot})` : 'Add Pointer'}</span>
+              </button>
+
+              {canRemoveSelected && (
                 <button
                   type="button"
-                  onClick={handleAddPointerButton}
-                  disabled={activeNodes.length >= MAX_POINTERS}
-                  className="flex items-center gap-1 rounded-[3px] border border-[#3e4450] bg-[#181b21] px-2 py-1 font-mono text-[10px] font-medium text-[#d8dce3] transition-colors hover:border-[#aeb6c2] hover:text-white disabled:opacity-40 whitespace-nowrap"
+                  onClick={handleRemoveSelectedPointer}
+                  className="flex items-center gap-1 rounded-[3px] border border-[#6e3a32] bg-[#241614] px-2 py-1 font-mono text-[10px] font-medium text-[#efb4a8] transition-colors hover:bg-[#331d1a] whitespace-nowrap"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>{morphOpen ? `Add Pointer (${editingShapeSlot})` : 'Add Pointer'}</span>
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove</span>
                 </button>
+              )}
 
-                {canRemoveSelected && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveSelectedPointer}
-                    className="flex items-center gap-1 rounded-[3px] border border-[#6e3a32] bg-[#241614] px-2 py-1 font-mono text-[10px] font-medium text-[#efb4a8] transition-colors hover:bg-[#331d1a] whitespace-nowrap"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>Remove</span>
-                  </button>
-                )}
-
-                {canResetPointers && (
-                  <button
-                    type="button"
-                    title={
-                      isCustomMode
-                        ? `Reset Shape ${editingShapeSlot} custom pointers`
-                        : `Clear Shape ${editingShapeSlot} pointers`
+              {canResetPointers && (
+                <button
+                  type="button"
+                  title={
+                    isCustomMode
+                      ? `Reset Shape ${editingShapeSlot} custom pointers`
+                      : `Clear Shape ${editingShapeSlot} pointers`
+                  }
+                  onClick={() => {
+                    if (isCustomMode) {
+                      commitActiveNodes(
+                        cloneControlPoints(DEFAULT_CUSTOM_NODES),
+                        `Reset LFO 0${selectedLfo.id} Shape ${editingShapeSlot} Pointers`
+                      );
+                    } else {
+                      commitActiveNodes(
+                        [],
+                        `Clear LFO 0${selectedLfo.id} Shape ${editingShapeSlot} Pointers`
+                      );
                     }
-                    onClick={() => {
-                      if (isCustomMode) {
-                        commitActiveNodes(
-                          cloneControlPoints(DEFAULT_CUSTOM_NODES),
-                          `Reset LFO 0${selectedLfo.id} Shape ${editingShapeSlot} Pointers`
-                        );
-                      } else {
-                        commitActiveNodes(
-                          [],
-                          `Clear LFO 0${selectedLfo.id} Shape ${editingShapeSlot} Pointers`
-                        );
-                      }
-                      setSelectedNodeIdx(null);
-                    }}
-                    className="flex items-center gap-1 rounded-[3px] border border-[#333842] bg-[#14161a] px-2 py-1 font-mono text-[10px] text-[#969da8] transition-colors hover:text-[#e6e9ef] whitespace-nowrap"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>{isCustomMode ? 'Reset' : 'Clear Ptrs'}</span>
-                  </button>
-                )}
-              </>
-            )}
-
-            <button
-              type="button"
-              aria-pressed={showGhosting}
-              onClick={() => setShowGhosting((prev) => !prev)}
-              title="Toggle 3-cycle CRT phosphor waveform ghosting trail"
-              className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
-                showGhosting
-                  ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
-                  : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
-              }`}
-            >
-              {showGhosting ? 'GHOST 3×' : 'GHOST OFF'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowAllOverlay((prev) => !prev)}
-              className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
-                showAllOverlay
-                  ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
-                  : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
-              }`}
-            >
-              {showAllOverlay ? 'ALL TRACES' : 'SOLO TRACE'}
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Scope Timebase Zoom Selector */}
-            <div
-              className="flex items-center rounded-[3px] border border-[#303642] bg-[#0e1014] p-[1px]"
-              role="group"
-              aria-label="Oscilloscope Timebase"
-            >
-              {SCOPE_TIMEBASES.map((ms) => (
-                <button
-                  key={ms}
-                  type="button"
-                  onClick={() => setScopeTimebaseMs(ms)}
-                  className={`rounded-[2px] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition-colors whitespace-nowrap ${
-                    scopeTimebaseMs === ms
-                      ? 'bg-[#6BD4A8]/20 text-[#d8f8e8]'
-                      : 'text-[#7c838f] hover:text-[#d5d9e0]'
-                  }`}
+                    setSelectedNodeIdx(null);
+                  }}
+                  className="flex items-center gap-1 rounded-[3px] border border-[#333842] bg-[#14161a] px-2 py-1 font-mono text-[10px] text-[#969da8] transition-colors hover:text-[#e6e9ef] whitespace-nowrap"
                 >
-                  {ms}ms
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{isCustomMode ? 'Reset' : 'Clear Ptrs'}</span>
                 </button>
-              ))}
-            </div>
+              )}
+            </>
+          )}
 
-            <button
-              type="button"
-              aria-pressed={scopeTrigger}
-              onClick={() => setScopeTrigger((prev) => !prev)}
-              title="Lock waveform phase to rising zero-crossing trigger"
-              className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
-                scopeTrigger
-                  ? 'border-[#6BD4A8]/55 bg-[#6BD4A8]/12 text-[#d4f6e6]'
-                  : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
-              }`}
-            >
-              {scopeTrigger ? 'TRIG LOCK' : 'FREE RUN'}
-            </button>
+          <button
+            type="button"
+            aria-pressed={showGhosting}
+            onClick={() => setShowGhosting((prev) => !prev)}
+            title="Toggle 3-cycle CRT phosphor waveform ghosting trail"
+            className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
+              showGhosting
+                ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
+                : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
+            }`}
+          >
+            {showGhosting ? 'GHOST 3×' : 'GHOST OFF'}
+          </button>
 
-            <button
-              type="button"
-              aria-pressed={showModLayers}
-              onClick={() => setShowModLayers((prev) => !prev)}
-              title="Overlay real-time rolling modulation layer traces across the time-domain output scope"
-              className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
-                showModLayers
-                  ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
-                  : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
-              }`}
-            >
-              {showModLayers ? 'MOD LAYERS ON' : 'MOD LAYERS OFF'}
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={scopeFrozen}
-              onClick={() => setScopeFrozen((prev) => !prev)}
-              title={scopeFrozen ? 'Resume live oscilloscope capture' : 'Hold / freeze current waveform capture'}
-              className={`flex items-center gap-1 rounded-[3px] border px-2 py-1 font-mono text-[10px] font-semibold tracking-wide transition-colors whitespace-nowrap ${
-                scopeFrozen
-                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                  : 'border-[#333842] bg-[#14161a] text-[#aeb6c2] hover:border-[#626a79] hover:text-white'
-              }`}
-            >
-              {scopeFrozen ? <Play className="h-2.5 w-2.5" /> : <Pause className="h-2.5 w-2.5" />}
-              <span>{scopeFrozen ? 'RESUME' : 'HOLD'}</span>
-            </button>
-          </div>
-        )}
+          <button
+            type="button"
+            onClick={() => setShowAllOverlay((prev) => !prev)}
+            className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
+              showAllOverlay
+                ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
+                : 'border-[#333842] bg-[#14161a] text-[#7c838f] hover:text-[#c7ccd4]'
+            }`}
+          >
+            {showAllOverlay ? 'ALL TRACES' : 'SOLO TRACE'}
+          </button>
+        </div>
       </div>
 
-      {/* Main Recessed Machined Silver Bezel + Compact Widescreen CRT Glass */}
+      {/* Main Recessed Machined Silver Bezel + Tall Widescreen CRT Glass for Deep Vertical Sculpting */}
       <div className="rounded-[5px] border border-[#68707e]/65 bg-gradient-to-b from-[#454a54] via-[#1c1f25] to-[#2e333c] p-[3px] shadow-[0_8px_22px_rgba(0,0,0,0.72)]">
-        <div className="lens-crt-glass relative h-[156px] w-full overflow-hidden rounded-[3px] sm:h-[172px]">
+        <div className="lens-crt-glass relative h-[272px] w-full overflow-hidden rounded-[3px] sm:h-[304px]">
           <canvas
             ref={canvasRef}
             onPointerDown={handlePointerDown}
@@ -2343,34 +1916,30 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             className={`h-full w-full touch-none transition-[opacity,filter] duration-300 ${
               bypassed ? 'crt-bypassed-flicker' : ''
             } ${
-              displayTab === 'lfo'
-                ? drawMode
-                  ? 'cursor-crosshair'
-                  : draggingIdx !== null
-                    ? 'cursor-grabbing'
-                    : hoveredNodeIdx !== null
-                      ? 'cursor-grab'
-                      : 'cursor-default'
-                : 'cursor-crosshair'
+              drawMode
+                ? 'cursor-crosshair'
+                : draggingIdx !== null
+                  ? 'cursor-grabbing'
+                  : hoveredNodeIdx !== null
+                    ? 'cursor-grab'
+                    : 'cursor-default'
             }`}
           />
 
-          {/* Subtle optical CRT phosphor settle pulse on LFO channel / display-mode switch */}
+          {/* Subtle optical CRT phosphor settle pulse on LFO channel switch */}
           {crtSettleTick > 0 && !bypassed && (
             <div
               key={crtSettleTick}
               aria-hidden="true"
               className="crt-channel-settle pointer-events-none absolute inset-0"
               style={{
-                background: `radial-gradient(ellipse at 50% 50%, ${
-                  displayTab === 'oscilloscope' ? '#6BD4A8' : selectedLfo.accentHex
-                }2e 0%, transparent 72%)`,
+                background: `radial-gradient(ellipse at 50% 50%, ${selectedLfo.accentHex}2e 0%, transparent 72%)`,
               }}
             />
           )}
 
           {/* Free-Hand Draw Mode indicator inside CRT glass */}
-          {displayTab === 'lfo' && drawMode && !bypassed && (
+          {drawMode && !bypassed && (
             <div
               className={`pointer-events-none absolute left-3.5 top-2.5 flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.14em] ${
                 selectedLfo.quantize
@@ -2387,16 +1956,16 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             </div>
           )}
 
-          {/* Frozen Hold indicator inside CRT glass (LFO Display mode only) */}
-          {displayTab === 'lfo' && selectedLfo.frozen && !bypassed && (
+          {/* Frozen Hold indicator inside CRT glass */}
+          {selectedLfo.frozen && !bypassed && (
             <div className="pointer-events-none absolute right-3.5 top-2.5 flex items-center gap-1.5 rounded-[2px] border border-[#5ec9e6]/60 bg-[#0a181f]/88 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#9eeeff]">
               <Snowflake className="h-2.5 w-2.5 text-[#7ce6ff]" />
               <span>OUTPUT FROZEN · HOLD</span>
             </div>
           )}
 
-          {/* Editing Shape B indicator inside CRT glass (LFO Display mode only) */}
-          {displayTab === 'lfo' && editingShapeSlot === 'B' && !drawMode && !bypassed && (
+          {/* Editing Shape B indicator inside CRT glass */}
+          {editingShapeSlot === 'B' && !drawMode && !bypassed && (
             <div className="pointer-events-none absolute left-3.5 top-2.5 rounded-[2px] border border-[#d8e3ef]/35 bg-[#0a100e]/80 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#d8e3ef]">
               EDITING SHAPE B · {waveInfoB?.label.toUpperCase()}
             </div>
@@ -2418,34 +1987,26 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
 
           {/* Calm bottom CRT caption */}
           <div className="pointer-events-none absolute bottom-2 left-3.5 font-mono text-[10px] text-[#839c90]/85">
-            {displayTab === 'oscilloscope'
-              ? `Real-time post-FX stereo output (L mint · R cyan)${
-                  showModLayers
-                    ? ` + dashed LFO 0${selectedLfo.id} composite modulation & active layers`
-                    : ''
-                }`
-              : bypassed
-                ? 'LFO Lens bypassed — modulation suspended in low-power standby'
-                : drawMode
-                  ? selectedLfo.quantize
-                    ? `Free-hand Draw (Quantize Snap ${selectedLfo.quantizeSteps}ST) — click & drag across CRT to paint grid-locked steps`
-                    : `Free-hand Draw — click & drag across CRT to sketch custom curve (enable Quantize to snap to grid)`
-                  : selectedLfo.frozen
-                    ? `LFO 0${selectedLfo.id} output frozen — holding instantaneous modulation state until FROZEN is released`
-                    : selectedLfo.stepSeqEnabled
-                      ? `Step Sequencer active (${selectedLfo.stepSeqLength} chained steps) — press SEQ to edit step waveforms, durations & morph`
-                      : activeNodes.length > MAX_POINTERS
-                        ? `Custom free-hand curve active — press DRAW to repaint or click Reset for editable pointers`
-                        : activeNodes.length > 0
-                          ? `Sculpting Shape ${editingShapeSlot} — drag pointers (Shift = fine) · Double-click to add · Right-click to remove`
-                          : `Double-click wave, press DRAW to sketch free-hand, or click "Add Pointer" to sculpt Shape ${editingShapeSlot}`}
+            {bypassed
+              ? 'LFO Lens bypassed — modulation suspended in low-power standby'
+              : drawMode
+                ? selectedLfo.quantize
+                  ? `Free-hand Draw (Quantize Snap ${selectedLfo.quantizeSteps}ST) — click & drag across CRT to paint grid-locked steps`
+                  : `Free-hand Draw — click & drag across CRT to sketch custom curve (enable Quantize to snap to grid)`
+                : selectedLfo.frozen
+                  ? `LFO 0${selectedLfo.id} output frozen — holding instantaneous modulation state until FROZEN is released`
+                  : selectedLfo.stepSeqEnabled
+                    ? `Step Sequencer active (${selectedLfo.stepSeqLength} chained steps) — press SEQ to edit step waveforms, durations & morph`
+                    : activeNodes.length > MAX_POINTERS
+                      ? `Custom free-hand curve active — press DRAW to repaint or click Reset for editable pointers`
+                      : activeNodes.length > 0
+                        ? `Sculpting Shape ${editingShapeSlot} — drag pointers (Shift = fine) · Double-click to add · Right-click to remove`
+                        : `Double-click wave, press DRAW to sketch free-hand, or click "Add Pointer" to sculpt Shape ${editingShapeSlot}`}
           </div>
 
-          {displayTab === 'lfo' && (
-            <div className="pointer-events-none absolute bottom-2 right-28 font-mono text-[10px] tabular-nums text-[#8da398]/90">
-              ADS ENV
-            </div>
-          )}
+          <div className="pointer-events-none absolute bottom-2 right-28 font-mono text-[10px] tabular-nums text-[#8da398]/90">
+            RISE
+          </div>
         </div>
       </div>
     </div>

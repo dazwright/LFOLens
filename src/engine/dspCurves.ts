@@ -34,16 +34,27 @@ export function normToReverbToneHz(norm: number): number {
   return 400 * Math.pow(24, norm);
 }
 
-export function normToAttackSec(attackNorm: number): number {
-  return 0.002 + Math.pow(attackNorm, 1.8) * 2.4;
+/** Maps normalized 0..1 LFO Delay into 0..4.0 seconds with fine precision near 0 ms. */
+export function normToDelaySec(delayNorm: number): number {
+  if (delayNorm <= 0.001) return 0;
+  return Math.pow(delayNorm, 2) * 4.0;
 }
 
-export function normToDecaySec(decayNorm: number): number {
-  return 0.03 + Math.pow(decayNorm, 1.8) * 3.0;
+/** Maps normalized 0..1 LFO Rise into 0..4.0 seconds with fine precision near 0 ms. */
+export function normToRiseSec(riseNorm: number): number {
+  if (riseNorm <= 0.001) return 0;
+  return Math.pow(riseNorm, 2) * 4.0;
 }
 
+/** Formats seconds into clean ms or s display text. */
 export function formatSecOrMs(sec: number): string {
   return sec >= 1 ? `${sec.toFixed(2)} s` : `${Math.round(sec * 1000)} ms`;
+}
+
+/** Formats normalized Delay or Rise time, showing "Off" at zero. */
+export function formatDelayOrRise(norm: number): string {
+  if (norm <= 0.001) return 'Off';
+  return formatSecOrMs(normToDelaySec(norm));
 }
 
 export function formatHzLabel(hz: number): string {

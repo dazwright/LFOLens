@@ -102,8 +102,8 @@ LFOLensAudioProcessorEditor::LFOLensAudioProcessorEditor (LFOLensAudioProcessor&
     addAndMakeVisible (webView);
 
     setResizable (true, true);
-    setResizeLimits (880, 560, 1600, 1060);
-    setSize (1080, 670);
+    setResizeLimits (880, 640, 1600, 1180);
+    setSize (1080, 770);
     webView.setBounds (getLocalBounds());
 
     webView.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());

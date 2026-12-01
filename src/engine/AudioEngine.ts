@@ -9,15 +9,16 @@ import { evaluateMorphedWaveform, SYNC_DIVISIONS_MAP } from './waveforms';
 import { createDefaultParams } from '../data/stripPlugins';
 import {
   CHORD_PROGRESSION,
-  normToAttackSec,
   normToChorusRateHz,
-  normToDecaySec,
+  normToDelaySec,
   normToEchoDelaySec,
   normToEchoToneHz,
   normToFilterCutoffHz,
   normToReverbToneHz,
+  normToRiseSec,
   normToSynthToneHz,
 } from './dspCurves';
+import { applyLfoDirection } from '../utils/lfo';
 import { clamp, normalizePhaseOffset, wrap01 } from '../utils/math';
 import {
   isNativeJuceHost,
@@ -99,30 +100,26 @@ export interface TimeDomainScopeMeta {
 }
 
 /**
- * Evaluates an ADS (Attack-Decay-Sustain) envelope at elapsed seconds since trigger.
- * - attackNorm 0..1 maps to 0.002s .. 2.4s
- * - decayNorm  0..1 maps to 0.03s  .. 3.0s
- * - sustainNorm 0..1 maps to 0 .. 1
+ * Evaluates a Serum 2-style Delay + Rise fade-in multiplier (0..1) at elapsed seconds since trigger.
+ * - delayNorm 0..1 maps to 0s .. 4.0s (holds output at 0 until delay elapses)
+ * - riseNorm  0..1 maps to 0s .. 4.0s (ramps output smoothly from 0 to 1 after delay)
  */
-export function evaluateAdsEnvelope(
+export function evaluateDelayRiseEnvelope(
   elapsedSec: number,
-  attackNorm: number,
-  decayNorm: number,
-  sustainNorm: number
+  delayNorm: number,
+  riseNorm: number
 ): number {
-  const attackSec = normToAttackSec(attackNorm);
-  const decaySec = normToDecaySec(decayNorm);
+  const delaySec = normToDelaySec(delayNorm);
+  const riseSec = normToRiseSec(riseNorm);
 
-  if (elapsedSec < attackSec) {
-    return clamp(elapsedSec / attackSec, 0, 1);
+  if (delaySec > 0 && elapsedSec < delaySec) {
+    return 0;
   }
-  const decayElapsed = elapsedSec - attackSec;
-  if (decayElapsed < decaySec) {
-    const progress = decayElapsed / decaySec;
-    const curve = Math.pow(1 - progress, 1.6);
-    return sustainNorm + (1 - sustainNorm) * curve;
+  if (riseSec <= 0.0005) {
+    return 1;
   }
-  return sustainNorm;
+  const riseElapsed = elapsedSec - delaySec;
+  return clamp(riseElapsed / riseSec, 0, 1);
 }
 
 export class LfoLensAudioEngine {
@@ -450,10 +447,12 @@ export class LfoLensAudioEngine {
     this.previewCcBindings = bindings;
   }
 
+  /** Retriggers the Delay + Rise fade-in envelope for a single LFO or all retrigger-enabled LFOs. */
   public triggerLfoEnvelope(lfoId?: number): void {
     const now = performance.now();
     if (lfoId !== undefined) {
       this.lfoEnvStartMs[lfoId] = now;
+      this.lfoContinuousPhase[lfoId] = 0;
       return;
     }
     for (let i = 0; i < this.lfos.length; i++) {
@@ -1037,7 +1036,8 @@ export class LfoLensAudioEngine {
         const cycleIdx = Math.floor(nextCont);
         const phaseOffset = normalizePhaseOffset(lfo.phase);
         const rawPhase = wrap01(nextCont);
-        this.telemetry.lfoPhases[lfoId] = rawPhase;
+        const playPhase = applyLfoDirection(rawPhase, cycleIdx, lfo.direction ?? 'forward');
+        this.telemetry.lfoPhases[lfoId] = playPhase;
         this.telemetry.lfoCycles[lfoId] = cycleIdx;
 
         const morphParamId = `lfo.${lfoId}.morph`;
@@ -1047,7 +1047,7 @@ export class LfoLensAudioEngine {
 
         const rawWave = evaluateMorphedWaveform(
           lfo,
-          rawPhase + phaseOffset,
+          playPhase + phaseOffset,
           cycleIdx,
           effectiveMorph
         );
@@ -1059,11 +1059,10 @@ export class LfoLensAudioEngine {
         this.lfoSmoothedOut[lfoId] = smoothed;
 
         const elapsedEnvSec = Math.max(0, (now - (this.lfoEnvStartMs[lfoId] ?? now)) / 1000);
-        const envLevel = evaluateAdsEnvelope(
+        const envLevel = evaluateDelayRiseEnvelope(
           elapsedEnvSec,
-          lfo.attack,
-          lfo.decay,
-          lfo.sustain
+          lfo.delay ?? 0,
+          lfo.rise ?? 0
         );
         this.telemetry.lfoEnvLevels[lfoId] = envLevel;
 

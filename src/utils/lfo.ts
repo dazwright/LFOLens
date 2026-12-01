@@ -1,17 +1,40 @@
 import type {
   ControlPoint,
+  LfoDirection,
   LfoSlot,
   SavedWaveShape,
   SyncDivision,
 } from '../types/plugin';
 import type { AssignedLfoBadge } from '../components/RotaryKnob';
 import { SYNC_DIVISIONS } from '../engine/waveforms';
-import { clamp } from './math';
+import { clamp, wrap01 } from './math';
 
 export type CopyableLfoSettings = Omit<
   LfoSlot,
   'id' | 'label' | 'accentHex' | 'enabled' | 'internalFunction' | 'targetParamId'
 >;
+
+/**
+ * Transforms a linear 0..1 cycle phase according to LFO playback direction:
+ * - forward: 0 -> 1
+ * - reverse: 1 -> 0
+ * - pingpong: 0 -> 1 on even cycles, 1 -> 0 on odd cycles
+ */
+export function applyLfoDirection(
+  rawPhase01: number,
+  cycleIdx: number,
+  direction: LfoDirection
+): number {
+  const p = wrap01(rawPhase01);
+  if (direction === 'reverse') {
+    return p <= 0 ? 1 : 1 - p;
+  }
+  if (direction === 'pingpong') {
+    const isReverseLeg = (Math.abs(Math.floor(cycleIdx)) % 2) === 1;
+    return isReverseLeg ? 1 - p : p;
+  }
+  return p;
+}
 
 export function getLfoSeed(lfoId: number): number {
   return lfoId * 17;
@@ -47,6 +70,7 @@ export function cloneLfoSlot(slot: LfoSlot): LfoSlot {
   };
 }
 
+/** Extracts all per-LFO copyable calibration, timing, and waveform parameters. */
 export function extractCopyableLfoSettings(slot: LfoSlot): CopyableLfoSettings {
   return {
     waveform: slot.waveform,
@@ -57,9 +81,9 @@ export function extractCopyableLfoSettings(slot: LfoSlot): CopyableLfoSettings {
     phase: slot.phase,
     smooth: slot.smooth,
     bipolar: slot.bipolar,
-    attack: slot.attack,
-    decay: slot.decay,
-    sustain: slot.sustain,
+    direction: slot.direction,
+    delay: slot.delay,
+    rise: slot.rise,
     envRetrig: slot.envRetrig,
     customNodes: cloneControlPoints(slot.customNodes),
     warpNodes: cloneControlPoints(slot.warpNodes),

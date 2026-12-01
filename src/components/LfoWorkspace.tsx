@@ -15,6 +15,7 @@ import {
 import type {
   ControlPoint,
   CrossModRouting,
+  LfoDirection,
   LfoSeqStep,
   LfoSlot,
   SavedWaveShape,
@@ -26,11 +27,7 @@ import {
   nextRandomLfoSeed,
   QUANTIZE_STEP_OPTIONS,
 } from '../engine/waveforms';
-import {
-  formatSecOrMs,
-  normToAttackSec,
-  normToDecaySec,
-} from '../engine/dspCurves';
+import { formatDelayOrRise } from '../engine/dspCurves';
 import { ALL_PARAMS_MAP } from '../data/stripPlugins';
 import { audioEngine } from '../engine/AudioEngine';
 import {
@@ -96,15 +93,11 @@ interface LfoWorkspaceProps {
   onNotice?: (message: string) => void;
 }
 
-/** Formats normalized envelope attack value into ms/s text. */
-function formatAttackMs(norm: number): string {
-  return formatSecOrMs(normToAttackSec(norm));
-}
-
-/** Formats normalized envelope decay value into ms/s text. */
-function formatDecayMs(norm: number): string {
-  return formatSecOrMs(normToDecaySec(norm));
-}
+const DIRECTION_OPTIONS: Array<{ id: LfoDirection; label: string; title: string }> = [
+  { id: 'forward', label: 'FWD ▶', title: 'Scan LFO waveform forward (left to right)' },
+  { id: 'reverse', label: 'REV ◀', title: 'Scan LFO waveform in reverse (right to left)' },
+  { id: 'pingpong', label: 'PING PONG ⇄', title: 'Alternate forward and reverse on each cycle' },
+];
 
 const HEX_RGB_CACHE = new Map<string, string>();
 
@@ -596,124 +589,9 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
         onEndGesture={onEndGesture}
       />
 
-      {/* 3. DIRECTLY BELOW LFO DISPLAY: LFO ENVELOPE (A·D·S) + OSCILLATOR CALIBRATION + COLLAPSIBLE BAYS */}
+      {/* 3. UNIFIED LFO CONTROLS SECTION (RATE, DEPTH, PHASE, SMOOTH, DELAY, RISE + DIRECTION & MODES) */}
       <div className="flex flex-col">
-        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
-          {/* Attack / Decay / Sustain Envelope Section */}
-          <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5 transition-colors duration-200 lg:col-span-5">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] transition-[background-color,opacity] duration-300"
-              style={{
-                backgroundColor: selected.accentHex,
-                opacity: selected.enabled ? 0.55 : 0.16,
-              }}
-            />
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
-              <strong
-                className="font-mono"
-                style={{ color: selected.accentHex }}
-              >
-                LFO 0{selected.id}
-              </strong>
-              <span>ENVELOPE (A · D · S)</span>
-            </span>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateLfo(
-                    selected.id,
-                    { envRetrig: !selected.envRetrig },
-                    `LFO 0${selected.id} Envelope Retrig`
-                  )
-                }
-                className={`rounded-[2px] border px-2 py-0.5 font-mono text-[9.5px] transition-colors whitespace-nowrap ${
-                  selected.envRetrig
-                    ? 'border-[#aeb6c2]/70 bg-[#252932] text-[#eceff4]'
-                    : 'border-[#303540] bg-[#0e1014] text-[#7c838f] hover:text-[#cfd5de]'
-                }`}
-              >
-                {selected.envRetrig ? 'RETRIG ON' : 'FREE ENV'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => audioEngine.triggerLfoEnvelope(selected.id)}
-                title="Manually re-trigger Attack-Decay-Sustain envelope"
-                className="flex items-center gap-1 rounded-[2px] border border-[#444b58] bg-[#1a1d24] px-2 py-0.5 font-mono text-[9.5px] text-[#d8dce3] hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
-              >
-                <Zap className="h-2.5 w-2.5 text-amber-400" />
-                <span>TRIG</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 py-0.5">
-            <RotaryKnob
-              midiId={`lfo.${selected.id}.attack`}
-              midiLabel={`LFO 0${selected.id} Attack`}
-              label="Attack"
-              value={selected.attack}
-              defaultValue={0.1}
-              displayValue={formatAttackMs(selected.attack)}
-              size="sm"
-              onChange={(v) =>
-                onUpdateLfo(
-                  selected.id,
-                  { attack: Number(v.toFixed(3)) },
-                  `LFO 0${selected.id} Attack`,
-                  `lfo:${selected.id}:attack`
-                )
-              }
-              onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Attack`)}
-              onGestureEnd={onEndGesture}
-            />
-            <RotaryKnob
-              midiId={`lfo.${selected.id}.decay`}
-              midiLabel={`LFO 0${selected.id} Decay`}
-              label="Decay"
-              value={selected.decay}
-              defaultValue={0.35}
-              displayValue={formatDecayMs(selected.decay)}
-              size="sm"
-              onChange={(v) =>
-                onUpdateLfo(
-                  selected.id,
-                  { decay: Number(v.toFixed(3)) },
-                  `LFO 0${selected.id} Decay`,
-                  `lfo:${selected.id}:decay`
-                )
-              }
-              onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Decay`)}
-              onGestureEnd={onEndGesture}
-            />
-            <RotaryKnob
-              midiId={`lfo.${selected.id}.sustain`}
-              midiLabel={`LFO 0${selected.id} Sustain`}
-              label="Sustain"
-              value={selected.sustain}
-              defaultValue={0.85}
-              displayValue={`${Math.round(selected.sustain * 100)}%`}
-              size="sm"
-              onChange={(v) =>
-                onUpdateLfo(
-                  selected.id,
-                  { sustain: Number(v.toFixed(3)) },
-                  `LFO 0${selected.id} Sustain`,
-                  `lfo:${selected.id}:sustain`
-                )
-              }
-              onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Sustain`)}
-              onGestureEnd={onEndGesture}
-            />
-          </div>
-        </div>
-
-        {/* Oscillator Calibration with DAW Tempo Sync */}
-        <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5 transition-colors duration-200 lg:col-span-7">
+        <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5 transition-colors duration-200">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] transition-[background-color,opacity] duration-300"
@@ -722,18 +600,80 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               opacity: selected.enabled ? 0.55 : 0.16,
             }}
           />
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
-              <strong
-                className="font-mono"
-                style={{ color: selected.accentHex }}
-              >
-                LFO 0{selected.id}
-              </strong>
-              <span>OSCILLATOR CALIBRATION</span>
-            </span>
 
-            <div className="flex items-center gap-1.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
+                <strong className="font-mono" style={{ color: selected.accentHex }}>
+                  LFO 0{selected.id}
+                </strong>
+                <span>LFO CONTROLS</span>
+              </span>
+
+              {/* Forward / Reverse / Ping Pong Direction Selector */}
+              <div
+                role="group"
+                aria-label={`LFO 0${selected.id} playback direction`}
+                className="flex items-center rounded-[3px] border border-[#2d3340] bg-[#0c0e13] p-0.5"
+              >
+                {DIRECTION_OPTIONS.map((opt) => {
+                  const isActive = (selected.direction ?? 'forward') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      title={opt.title}
+                      onClick={() =>
+                        onUpdateLfo(
+                          selected.id,
+                          { direction: opt.id },
+                          `LFO 0${selected.id} Direction (${opt.label})`
+                        )
+                      }
+                      className={`rounded-[2px] px-2 py-0.5 font-mono text-[9.5px] font-semibold transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#263140] text-[#e8f6ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                          : 'text-[#7c838f] hover:text-[#d5d9e0]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLfo(
+                    selected.id,
+                    { envRetrig: !selected.envRetrig },
+                    `LFO 0${selected.id} Delay/Rise Retrig`
+                  )
+                }
+                title="Retrigger Delay & Rise fade-in on new notes or triggers"
+                className={`rounded-[2px] border px-2 py-0.5 font-mono text-[9.5px] transition-colors whitespace-nowrap ${
+                  selected.envRetrig
+                    ? 'border-[#aeb6c2]/70 bg-[#252932] text-[#eceff4]'
+                    : 'border-[#303540] bg-[#0e1014] text-[#7c838f] hover:text-[#cfd5de]'
+                }`}
+              >
+                {selected.envRetrig ? 'RETRIG' : 'FREE'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => audioEngine.triggerLfoEnvelope(selected.id)}
+                title={`Manually trigger LFO 0${selected.id} Delay & Rise ramp`}
+                className="flex items-center gap-1 rounded-[2px] border border-[#444b58] bg-[#1a1d24] px-2 py-0.5 font-mono text-[9.5px] text-[#d8dce3] hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
+              >
+                <Zap className="h-2.5 w-2.5 text-amber-400" />
+                <span>TRIG</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() =>
@@ -888,7 +828,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5 py-0.5">
+          <div className="grid grid-cols-3 gap-2 py-0.5 sm:grid-cols-6">
             <RotaryKnob
               midiId={`lfo.${selected.id}.rate`}
               midiLabel={`LFO 0${selected.id} Rate`}
@@ -961,11 +901,49 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Smooth`)}
               onGestureEnd={onEndGesture}
             />
+            <RotaryKnob
+              midiId={`lfo.${selected.id}.delay`}
+              midiLabel={`LFO 0${selected.id} Delay`}
+              label="Delay"
+              value={selected.delay ?? 0}
+              defaultValue={0}
+              displayValue={formatDelayOrRise(selected.delay ?? 0)}
+              size="sm"
+              onChange={(n) =>
+                onUpdateLfo(
+                  selected.id,
+                  { delay: Number(n.toFixed(3)) },
+                  `LFO 0${selected.id} Delay`,
+                  `lfo:${selected.id}:delay`
+                )
+              }
+              onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Delay`)}
+              onGestureEnd={onEndGesture}
+            />
+            <RotaryKnob
+              midiId={`lfo.${selected.id}.rise`}
+              midiLabel={`LFO 0${selected.id} Rise`}
+              label="Rise"
+              value={selected.rise ?? 0}
+              defaultValue={0}
+              displayValue={formatDelayOrRise(selected.rise ?? 0)}
+              size="sm"
+              onChange={(n) =>
+                onUpdateLfo(
+                  selected.id,
+                  { rise: Number(n.toFixed(3)) },
+                  `LFO 0${selected.id} Rise`,
+                  `lfo:${selected.id}:rise`
+                )
+              }
+              onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Rise`)}
+              onGestureEnd={onEndGesture}
+            />
           </div>
 
           <CollapsibleBay
             isOpen={selected.syncMode}
-            topSpacingClass="pt-2.5"
+            topSpacingClass="pt-2"
             unmountWhenClosed={false}
           >
             <div className="flex items-center gap-1 overflow-x-auto border-t border-white/[0.05] pt-2">
@@ -994,9 +972,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             </div>
           </CollapsibleBay>
         </div>
-      </div>
-
-      {/* 3b. COLLAPSIBLE SHAPE MORPH (A ↔ B) CONTROLS (CLOSED BY DEFAULT, BELOW ENVELOPE & OSCILLATOR) */}
+      {/* 3b. COLLAPSIBLE SHAPE MORPH (A ↔ B) CONTROLS (CLOSED BY DEFAULT, BELOW LFO CONTROLS) */}
       <CollapsibleBay isOpen={morphOpen} topSpacingClass="pt-4">
         <MorphControlBay
           lfo={selected}
