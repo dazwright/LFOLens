@@ -14,25 +14,12 @@ export interface NativeIncomingMidi {
 
 export interface NativeTelemetry {
   bpm: number;
-  vuLeft: number;
-  vuRight: number;
-  peakLeft: boolean;
-  peakRight: boolean;
   incomingMidi?: NativeIncomingMidi;
 }
 
 export interface NativeReadyResponse {
   hostInfo: NativeHostInfo;
   bpm: number;
-}
-
-export interface NativeDspConfig {
-  filterEnabled: boolean;
-  filterMode: number; // 0=lowpass, 1=bandpass, 2=highpass
-  gateEnabled: boolean;
-  panEnabled: boolean;
-  wetDryMix: number;
-  outputGain: number;
 }
 
 export interface NativeMidiTargetFrame {
@@ -42,14 +29,6 @@ export interface NativeMidiTargetFrame {
 }
 
 export interface NativeModFrame {
-  filterCutoff: number;
-  filterReso: number;
-  filterDrive: number;
-  gateDepth: number;
-  gateFloor: number;
-  panPos: number;
-  panWidth: number;
-  lfoOutputs: number[];
   midiTargets: NativeMidiTargetFrame[];
 }
 
@@ -172,10 +151,6 @@ function sendNativeRequest<T>(action: string, payload: Record<string, unknown> =
 
 export function nativeReady(): Promise<NativeReadyResponse> {
   return sendNativeRequest<NativeReadyResponse>('ready');
-}
-
-export function nativeSetDspConfig(config: NativeDspConfig): Promise<void> {
-  return sendNativeRequest<void>('setDspConfig', { ...config });
 }
 
 export function nativeTriggerCcPulse(channel: number, cc: number): Promise<void> {

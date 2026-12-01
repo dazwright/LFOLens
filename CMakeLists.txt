@@ -91,14 +91,14 @@ else()
     set(LFO_LENS_FORMATS VST3 Standalone)
 endif()
 
-# Single unified LFO Lens plugin (AU + VST3) — zero disk scanning, zero plugin hosting
+# Single unified LFO Lens plugin (AU MIDI FX + VST3) — zero disk scanning, zero plugin hosting
 juce_add_plugin(LFOLens
     COMPANY_NAME "Daz Corp"
     BUNDLE_ID "com.dazcorp.lfolens"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
-    IS_MIDI_EFFECT FALSE
+    IS_MIDI_EFFECT TRUE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE DazC
@@ -109,7 +109,7 @@ juce_add_plugin(LFOLens
     NEEDS_WEB_BROWSER TRUE
     NEEDS_WEBVIEW2 TRUE
     VST3_CATEGORIES Fx Modulation
-    AU_MAIN_TYPE kAudioUnitType_Effect
+    AU_MAIN_TYPE kAudioUnitType_MIDIProcessor
 )
 
 target_sources(LFOLens

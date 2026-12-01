@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -25,6 +26,43 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+        },
+      },
+      // Inlines built CSS directly into dist/index.html and removes crossorigin
+      // attributes so JUCE WKWebView / WebView2 custom URL schemes never fail
+      // stylesheet CORS checks or fall back to default browser UI chrome.
+      {
+        name: 'inline-css-for-juce-webview',
+        apply: 'build',
+        enforce: 'post',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          const indexPath = path.join(distDir, 'index.html');
+          if (!fs.existsSync(indexPath)) {
+            return;
+          }
+
+          let html = fs.readFileSync(indexPath, 'utf8');
+          const cssLinkRegex = /<link\s+[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+\.css)["'][^>]*>/gi;
+          html = html.replace(cssLinkRegex, (match, href: string) => {
+            if (/^https?:\/\//i.test(href)) {
+              return match;
+            }
+            const cleanRel = href.replace(/^\.?\//, '');
+            const cssPath = path.join(distDir, cleanRel);
+            if (!fs.existsSync(cssPath)) {
+              return match;
+            }
+            const cssText = fs.readFileSync(cssPath, 'utf8');
+            return `<style data-inlined-href="${cleanRel}">\n${cssText}\n</style>`;
+          });
+
+          // Remove crossorigin attribute from local script tags for JUCE ResourceProvider
+          html = html.replace(/(<script\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
+          fs.writeFileSync(indexPath, html, 'utf8');
         },
       },
     ],

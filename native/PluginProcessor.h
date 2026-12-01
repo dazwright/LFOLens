@@ -1,15 +1,14 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <atomic>
 
 /**
- * Single unified LFO Lens AU/VST3 processor.
- * Runs internal stereo Filter/Gate/Pan DSP, streams lock-free MIDI CC output
- * with an isolated Learn Pulse, exposes 6 host-readable LFO output parameters,
- * and never performs disk scanning or third-party plugin hosting.
+ * Unified LFO Lens MIDI FX processor (AU MIDI FX + VST3).
+ * Streams lock-free outgoing MIDI CC modulation with an isolated MIDI Learn pulse,
+ * observes incoming MIDI CC for DETECT, tracks host DAW tempo, and never scans disk
+ * or hosts third-party plugins.
  */
 class LFOLensAudioProcessor final : public juce::AudioProcessor
 {
@@ -59,37 +58,14 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Internal LFO Lens DSP parameters driven by the WebView modulation engine
-    void setDspConfig (bool filterOn,
-                       int filterModeIdx,
-                       bool gateOn,
-                       bool panOn,
-                       float wetDry,
-                       float outGain) noexcept;
-
-    void setModulatedInternalParams (float filterCutoffNorm,
-                                     float filterResoNorm,
-                                     float filterDriveNorm,
-                                     float gateDepthNorm,
-                                     float gateFloorNorm,
-                                     float panPosNorm,
-                                     float panWidthNorm) noexcept;
-
-    // Updates host-readable LFO 1..6 output parameters (0..1) for DAWs supporting parameter linking
-    void setHostLfoOutputs (const std::array<float, 6>& values01);
-
     // Lock-free MIDI CC output targets & Learn Pulse generator (audio-thread safe)
     void updateMidiCcSlot (int slotIndex, bool active, int channel, int ccNumber, float value01) noexcept;
     void clearUnusedMidiCcSlots (int activeCount) noexcept;
     void triggerMidiCcLearnPulse (int channel, int ccNumber) noexcept;
     void setManualMidiCcValue (int channel, int ccNumber, float value01) noexcept;
 
-    // Live telemetry read by the WebView editor timer
+    // Live host telemetry read by the WebView editor timer
     double getHostBpm() const noexcept { return hostBpm.load (std::memory_order_relaxed); }
-    float getVuLeft() const noexcept { return vuLeft.load (std::memory_order_relaxed); }
-    float getVuRight() const noexcept { return vuRight.load (std::memory_order_relaxed); }
-    bool getPeakLeft() const noexcept { return peakLeft.load (std::memory_order_relaxed); }
-    bool getPeakRight() const noexcept { return peakRight.load (std::memory_order_relaxed); }
     IncomingMidiSnapshot getLastIncomingMidi() const noexcept;
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
@@ -98,10 +74,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     juce::AudioProcessorValueTreeState apvts;
-    std::array<juce::RangedAudioParameter*, 6> hostLfoOutParams { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
-
     double currentSampleRate { 44100.0 };
-    int currentBlockSize { 512 };
 
     // Real-time MIDI CC output state (completely lock-free, zero allocations)
     std::array<MidiCcSlotState, kMaxMidiCcSlots> midiCcSlots;
@@ -130,32 +103,8 @@ private:
     std::atomic<int> incomingMidiCc { 0 };
     std::atomic<int> incomingMidiValue { 0 };
 
-    // Internal LFO Lens DSP state
-    std::atomic<bool> filterEnabled { false };
-    std::atomic<int> filterMode { 0 }; // 0=LP, 1=BP, 2=HP
-    std::atomic<bool> gateEnabled { false };
-    std::atomic<bool> panEnabled { false };
-    std::atomic<float> wetDryMix { 1.0f };
-    std::atomic<float> outputGain { 0.78f };
-
-    std::atomic<float> filterCutoffNorm { 0.56f };
-    std::atomic<float> filterResoNorm { 0.34f };
-    std::atomic<float> filterDriveNorm { 0.14f };
-    std::atomic<float> gateDepthNorm { 0.78f };
-    std::atomic<float> gateFloorNorm { 0.16f };
-    std::atomic<float> panPosNorm { 0.5f };
-    std::atomic<float> panWidthNorm { 0.82f };
-
-    juce::dsp::StateVariableTPTFilter<float> svfFilter;
-    juce::AudioBuffer<float> dryBuffer;
-    float smoothedGain { 0.78f };
-
-    // Live telemetry atomics
+    // Live DAW host tempo
     std::atomic<double> hostBpm { 120.0 };
-    std::atomic<float> vuLeft { 0.0f };
-    std::atomic<float> vuRight { 0.0f };
-    std::atomic<bool> peakLeft { false };
-    std::atomic<bool> peakRight { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LFOLensAudioProcessor)
 };

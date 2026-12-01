@@ -178,10 +178,14 @@ export interface LiveTelemetry {
   isPlaying: boolean;
 }
 
+export type StripTargetKind = 'external' | 'internal';
+
 export interface StripCcTarget {
   id: string;
+  kind: StripTargetKind; // 'external' = outgoing MIDI CC, 'internal' = LFO Lens parameter
   name: string;
-  channel: number; // 1..16
-  cc: number; // 1..119
+  channel: number; // 1..16 (used for external MIDI CC targets)
+  cc: number; // 1..119 (used for external MIDI CC targets)
+  internalParamId?: string; // Target internal param ID when kind === 'internal'
   defaultValue: number; // 0..1
 }

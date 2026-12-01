@@ -5,10 +5,17 @@
 
 namespace
 {
-/** Normalizes requested asset URLs from WebView into embedded zip keys. */
+/** Normalizes requested asset URLs from WebView (relative or scheme-prefixed) into embedded zip keys. */
 juce::String normalizeAssetPath (juce::String rawPath)
 {
     rawPath = rawPath.replaceCharacter ('\\', '/');
+
+    const int schemePos = rawPath.indexOf ("://");
+    if (schemePos >= 0)
+    {
+        const int pathStart = rawPath.indexOfChar (schemePos + 3, '/');
+        rawPath = pathStart >= 0 ? rawPath.substring (pathStart) : juce::String();
+    }
 
     const int queryPos = rawPath.indexOfChar ('?');
     if (queryPos >= 0)
@@ -93,11 +100,13 @@ LFOLensAudioProcessorEditor::LFOLensAudioProcessorEditor (LFOLensAudioProcessor&
       webView (createWebViewOptions (*this))
 {
     addAndMakeVisible (webView);
-    webView.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
 
     setResizable (true, true);
-    setResizeLimits (960, 680, 1920, 1280);
-    setSize (1280, 880);
+    setResizeLimits (880, 560, 1600, 1060);
+    setSize (1080, 670);
+    webView.setBounds (getLocalBounds());
+
+    webView.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
 
     startTimer (33);
 }
@@ -107,7 +116,7 @@ LFOLensAudioProcessorEditor::~LFOLensAudioProcessorEditor()
     stopTimer();
 }
 
-/** Pushes live BPM, stereo VU meters, and incoming MIDI CC events to the WebView at ~30Hz. */
+/** Pushes live host BPM and incoming MIDI CC events to the WebView at ~30Hz. */
 void LFOLensAudioProcessorEditor::timerCallback()
 {
     if (! pageReady)
@@ -115,10 +124,6 @@ void LFOLensAudioProcessorEditor::timerCallback()
 
     auto* payload = new juce::DynamicObject();
     payload->setProperty ("bpm", audioProcessor.getHostBpm());
-    payload->setProperty ("vuLeft", static_cast<double> (audioProcessor.getVuLeft()));
-    payload->setProperty ("vuRight", static_cast<double> (audioProcessor.getVuRight()));
-    payload->setProperty ("peakLeft", audioProcessor.getPeakLeft());
-    payload->setProperty ("peakRight", audioProcessor.getPeakRight());
 
     const auto midiSnap = audioProcessor.getLastIncomingMidi();
     if (midiSnap.seq != lastForwardedMidiSeq)
@@ -171,20 +176,6 @@ void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
         return;
     }
 
-    if (action == "setDspConfig")
-    {
-        const bool filterOn = static_cast<bool> (payload.getProperty ("filterEnabled", false));
-        const int filterModeIdx = static_cast<int> (payload.getProperty ("filterMode", 0));
-        const bool gateOn = static_cast<bool> (payload.getProperty ("gateEnabled", false));
-        const bool panOn = static_cast<bool> (payload.getProperty ("panEnabled", false));
-        const float wetDry = static_cast<float> (static_cast<double> (payload.getProperty ("wetDryMix", 1.0)));
-        const float outGain = static_cast<float> (static_cast<double> (payload.getProperty ("outputGain", 0.78)));
-
-        audioProcessor.setDspConfig (filterOn, filterModeIdx, gateOn, panOn, wetDry, outGain);
-        sendResponse (requestId, true, {});
-        return;
-    }
-
     if (action == "triggerCcPulse")
     {
         const int ch = static_cast<int> (payload.getProperty ("channel", 1));
@@ -207,33 +198,11 @@ void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
     sendResponse (requestId, false, {}, "Unknown native action: " + action);
 }
 
-/** Applies 60fps modulated DSP values, LFO 1..6 host parameters, and outgoing MIDI CC targets. */
+/** Applies 60fps outgoing MIDI CC modulation slot values from the WebView. */
 void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
 {
     if (! message.isObject())
         return;
-
-    audioProcessor.setModulatedInternalParams (
-        static_cast<float> (static_cast<double> (message.getProperty ("filterCutoff", 0.56))),
-        static_cast<float> (static_cast<double> (message.getProperty ("filterReso", 0.34))),
-        static_cast<float> (static_cast<double> (message.getProperty ("filterDrive", 0.14))),
-        static_cast<float> (static_cast<double> (message.getProperty ("gateDepth", 0.78))),
-        static_cast<float> (static_cast<double> (message.getProperty ("gateFloor", 0.16))),
-        static_cast<float> (static_cast<double> (message.getProperty ("panPos", 0.5))),
-        static_cast<float> (static_cast<double> (message.getProperty ("panWidth", 0.82))));
-
-    const auto lfoOutputsVar = message.getProperty ("lfoOutputs", {});
-    if (lfoOutputsVar.isArray())
-    {
-        if (const auto* arr = lfoOutputsVar.getArray())
-        {
-            std::array<float, 6> outs { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
-            const int count = std::min (6, arr->size());
-            for (int i = 0; i < count; ++i)
-                outs[static_cast<size_t> (i)] = static_cast<float> (static_cast<double> ((*arr)[i]));
-            audioProcessor.setHostLfoOutputs (outs);
-        }
-    }
 
     int activeSlotCount = 0;
     const auto midiTargets = message.getProperty ("midiTargets", {});

@@ -173,9 +173,22 @@ jobs:
           configure_component_plist "${ARTIFACTS_OUT}/stage-au" "${ARTIFACTS_OUT}/au-components.plist"
           configure_component_plist "${ARTIFACTS_OUT}/stage-vst3" "${ARTIFACTS_OUT}/vst3-components.plist"
 
+          mkdir -p "${ARTIFACTS_OUT}/scripts-au"
+          cat <<'POSTEOF' > "${ARTIFACTS_OUT}/scripts-au/postinstall"
+          #!/bin/bash
+          # Clean up any legacy split MIDI FX bundle and refresh CoreAudio's AU cache
+          if [ -d "/Library/Audio/Plug-Ins/Components/LFO Lens MIDI.component" ]; then
+            rm -rf "/Library/Audio/Plug-Ins/Components/LFO Lens MIDI.component"
+          fi
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          exit 0
+          POSTEOF
+          chmod +x "${ARTIFACTS_OUT}/scripts-au/postinstall"
+
           pkgbuild \
             --root "${ARTIFACTS_OUT}/stage-au" \
             --component-plist "${ARTIFACTS_OUT}/au-components.plist" \
+            --scripts "${ARTIFACTS_OUT}/scripts-au" \
             --identifier "${BUNDLE_ID_BASE}.au.pkg" \
             --version "${VERSION}" \
             --install-location "/Library/Audio/Plug-Ins/Components" \
@@ -269,9 +282,9 @@ jobs:
                 <p class="subtitle">by ${MANUFACTURER_NAME}</p>
               </div>
             </div>
-            <p>This installer installs the Universal (Apple Silicon &amp; Intel) <strong>${PLUGIN_NAME}</strong> audio modulation plugin onto your Mac without modifying any other plugins:</p>
+            <p>This installer installs the Universal (Apple Silicon &amp; Intel) <strong>${PLUGIN_NAME}</strong> MIDI FX &amp; VST3 modulation plugin onto your Mac without modifying any other plugins:</p>
             <ul>
-              <li><strong>Audio Unit (AU):</strong> <code>/Library/Audio/Plug-Ins/Components/${AU_NAME}</code></li>
+              <li><strong>Audio Unit (MIDI FX):</strong> <code>/Library/Audio/Plug-Ins/Components/${AU_NAME}</code></li>
               <li><strong>VST3:</strong> <code>/Library/Audio/Plug-Ins/VST3/${VST3_NAME}</code></li>
             </ul>
             <p>Click <strong>Continue</strong> to begin installation.</p>
@@ -293,7 +306,7 @@ jobs:
               <line choice="choice_au"/>
               <line choice="choice_vst3"/>
             </choices-outline>
-            <choice id="choice_au" title="${PLUGIN_NAME} Audio Unit (AU)" description="Installs ${AU_NAME} into /Library/Audio/Plug-Ins/Components without modifying other plugins." selected="true">
+            <choice id="choice_au" title="${PLUGIN_NAME} Audio Unit (MIDI FX)" description="Installs ${AU_NAME} into /Library/Audio/Plug-Ins/Components (MIDI FX slot in Logic Pro) without modifying other plugins." selected="true">
               <pkg-ref id="${BUNDLE_ID_BASE}.au.pkg"/>
             </choice>
             <choice id="choice_vst3" title="${PLUGIN_NAME} VST3" description="Installs ${VST3_NAME} into /Library/Audio/Plug-Ins/VST3 without modifying other plugins." selected="true">

@@ -252,14 +252,6 @@ export class LfoLensAudioEngine {
     () => ({ channel: 1, cc: 74, value: 0.5 })
   );
   private nativeModFrame: NativeModFrame = {
-    filterCutoff: 0.62,
-    filterReso: 0.28,
-    filterDrive: 0.2,
-    gateDepth: 0.92,
-    gateFloor: 0.16,
-    panPos: 0.5,
-    panWidth: 0.82,
-    lfoOutputs: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
     midiTargets: [],
   };
   private nativeCurrentCcIds = new Set<string>();
@@ -438,10 +430,14 @@ export class LfoLensAudioEngine {
     this.telemetry.peakRight = t.peakRight || this.telemetry.vuRight > 0.86;
   }
 
-  public setStripCcTargets(targets: Array<{ id: string; channel: number; cc: number }>): void {
+  /** Registers external MIDI CC target mappings for native AU/VST3 MIDI output. */
+  public setStripCcTargets(
+    targets: Array<{ id: string; kind?: 'external' | 'internal'; channel: number; cc: number }>
+  ): void {
     this.stripCcTargetMap.clear();
     for (let i = 0; i < targets.length; i++) {
       const t = targets[i];
+      if (t.kind === 'internal') continue;
       this.stripCcTargetMap.set(t.id, { channel: t.channel, cc: t.cc });
     }
   }
@@ -1130,37 +1126,18 @@ export class LfoLensAudioEngine {
   }
 
   /**
-   * Packs the current internal DSP modulation targets, normalized LFO 1–6 outputs,
-   * and active MIDI CC target values into the pre-allocated native bridge frame.
+   * Packs active outgoing MIDI CC target values into the pre-allocated native bridge frame.
    */
   private pushNativeModFrame(): void {
     const p = this.telemetry.effectiveParams;
     const frame = this.nativeModFrame;
-    frame.filterCutoff = p['lens.filter.cutoff'] ?? 0.62;
-    frame.filterReso = p['lens.filter.resonance'] ?? 0.28;
-    frame.filterDrive = p['lens.filter.drive'] ?? 0.2;
-    frame.gateDepth = p['lens.gate.depth'] ?? 0.92;
-    frame.gateFloor = p['lens.gate.floor'] ?? 0.16;
-    frame.panPos = p['lens.pan.position'] ?? 0.5;
-    frame.panWidth = p['lens.pan.width'] ?? 0.82;
-
-    // Populate normalized 0..1 LFO 1–6 outputs for host DAW parameter automation
-    for (let i = 0; i < 6; i++) {
-      const lfoId = i + 1;
-      const slot = this.lfosById[lfoId];
-      if (!this.lfoLensBypassed && slot && slot.enabled) {
-        const rawOut = this.telemetry.lfoOutputs[lfoId] ?? 0;
-        frame.lfoOutputs[i] = clamp(rawOut * 0.5 + 0.5, 0, 1);
-      } else {
-        frame.lfoOutputs[i] = 0.5;
-      }
-    }
 
     const midiList = frame.midiTargets;
     midiList.length = 0;
 
     const currentIds = this.nativeCurrentCcIds;
     currentIds.clear();
+    let usedChannelCcMask = 0;
 
     if (!this.lfoLensBypassed) {
       for (let i = 0; i < this.lfos.length; i++) {
@@ -1172,7 +1149,18 @@ export class LfoLensAudioEngine {
         const cfg = this.stripCcTargetMap.get(targetId);
         if (!cfg) continue;
 
+        // Deduplicate by (channel, cc) so two cards never fight on the same MIDI CC
+        let dup = false;
+        for (let j = 0; j < midiList.length; j++) {
+          if (midiList[j].channel === cfg.channel && midiList[j].cc === cfg.cc) {
+            dup = true;
+            break;
+          }
+        }
+        if (dup) continue;
+
         currentIds.add(targetId);
+        usedChannelCcMask++;
         const val = p[targetId] ?? this.baseParams[targetId] ?? 0.5;
 
         let slot = this.nativeMidiTargetPool[midiList.length];
@@ -1189,23 +1177,30 @@ export class LfoLensAudioEngine {
     }
 
     // Any CC target that was modulated last frame but is no longer modulated snaps cleanly
-    // back to its resting knob value once.
-    this.nativePrevCcIds.forEach((prevId) => {
-      if (currentIds.has(prevId)) return;
-      const cfg = this.stripCcTargetMap.get(prevId);
-      if (!cfg) return;
-      const baseVal = this.baseParams[prevId] ?? 0.5;
-      let slot = this.nativeMidiTargetPool[midiList.length];
-      if (!slot) {
-        slot = { channel: cfg.channel, cc: cfg.cc, value: baseVal };
-        this.nativeMidiTargetPool.push(slot);
-      } else {
-        slot.channel = cfg.channel;
-        slot.cc = cfg.cc;
-        slot.value = baseVal;
-      }
-      midiList.push(slot);
-    });
+    // back to its resting knob value once (unless another active slot owns that same CC).
+    if (this.nativePrevCcIds.size > 0 || usedChannelCcMask > 0) {
+      this.nativePrevCcIds.forEach((prevId) => {
+        if (currentIds.has(prevId)) return;
+        const cfg = this.stripCcTargetMap.get(prevId);
+        if (!cfg) return;
+        for (let j = 0; j < midiList.length; j++) {
+          if (midiList[j].channel === cfg.channel && midiList[j].cc === cfg.cc) {
+            return;
+          }
+        }
+        const baseVal = this.baseParams[prevId] ?? 0.5;
+        let slot = this.nativeMidiTargetPool[midiList.length];
+        if (!slot) {
+          slot = { channel: cfg.channel, cc: cfg.cc, value: baseVal };
+          this.nativeMidiTargetPool.push(slot);
+        } else {
+          slot.channel = cfg.channel;
+          slot.cc = cfg.cc;
+          slot.value = baseVal;
+        }
+        midiList.push(slot);
+      });
+    }
 
     const tmp = this.nativePrevCcIds;
     this.nativePrevCcIds = currentIds;

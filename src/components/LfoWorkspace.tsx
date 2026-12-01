@@ -15,8 +15,6 @@ import {
 import type {
   ControlPoint,
   CrossModRouting,
-  FilterMode,
-  InternalFunctionType,
   LfoSeqStep,
   LfoSlot,
   SavedWaveShape,
@@ -33,10 +31,7 @@ import {
   normToAttackSec,
   normToDecaySec,
 } from '../engine/dspCurves';
-import {
-  ALL_PARAMS_MAP,
-  INTERNAL_FUNCTION_PARAMS,
-} from '../data/stripPlugins';
+import { ALL_PARAMS_MAP } from '../data/stripPlugins';
 import { audioEngine } from '../engine/AudioEngine';
 import {
   buildPasteLfoPatch,
@@ -59,8 +54,6 @@ import { ChannelCrossfadeBay } from './ChannelCrossfadeBay';
 import { StepSequencerBay } from './StepSequencerBay';
 import { CrossModBay } from './CrossModBay';
 import { CollapsibleBay } from './CollapsibleBay';
-import { VuMeterPair } from './VuMeter';
-import { MiniSpectrumAnalyzer } from './MiniSpectrumAnalyzer';
 import { RotaryKnob } from './RotaryKnob';
 import { WaveformPickerGrid } from './WaveformPickerGrid';
 import { useMidiLearn } from '../context/MidiLearnContext';
@@ -70,10 +63,6 @@ interface LfoWorkspaceProps {
   crossMod: CrossModRouting;
   selectedLfoId: number;
   bpm: number;
-  params: Record<string, number>;
-  filterMode: FilterMode;
-  masterVolume: number;
-  wetDryMix: number;
   modDepthMultiplier: number;
   lfoLensBypassed: boolean;
   learnLfoId: number | null;
@@ -91,13 +80,8 @@ interface LfoWorkspaceProps {
     historyLabel?: string,
     coalesceKey?: string
   ) => void;
-  onSetInternalFunction: (lfoId: number, fn: InternalFunctionType) => void;
   onToggleLearn: (id: number) => void;
   onStartDragMod: (lfo: LfoSlot, e: React.PointerEvent<HTMLButtonElement>) => void;
-  onParamChange: (id: string, value: number) => void;
-  onFilterModeChange: (mode: FilterMode) => void;
-  onMasterVolumeChange: (vol: number) => void;
-  onWetDryMixChange: (mix: number) => void;
   onModDepthMultiplierChange: (mult: number) => void;
   canUndo: boolean;
   canRedo: boolean;
@@ -112,19 +96,14 @@ interface LfoWorkspaceProps {
   onNotice?: (message: string) => void;
 }
 
+/** Formats normalized envelope attack value into ms/s text. */
 function formatAttackMs(norm: number): string {
   return formatSecOrMs(normToAttackSec(norm));
 }
 
+/** Formats normalized envelope decay value into ms/s text. */
 function formatDecayMs(norm: number): string {
   return formatSecOrMs(normToDecaySec(norm));
-}
-
-function formatWetDry(mix: number): string {
-  const wetPct = Math.round(mix * 100);
-  if (wetPct === 0) return '100% Dry';
-  if (wetPct === 100) return '100% Wet';
-  return `${wetPct}% Wet`;
 }
 
 const HEX_RGB_CACHE = new Map<string, string>();
@@ -151,10 +130,6 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
   crossMod,
   selectedLfoId,
   bpm,
-  params,
-  filterMode,
-  masterVolume,
-  wetDryMix,
   modDepthMultiplier,
   lfoLensBypassed,
   learnLfoId,
@@ -163,13 +138,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
   onSelectLfo,
   onUpdateLfo,
   onUpdateCrossMod,
-  onSetInternalFunction,
   onToggleLearn,
   onStartDragMod,
-  onParamChange,
-  onFilterModeChange,
-  onMasterVolumeChange,
-  onWetDryMixChange,
   onModDepthMultiplierChange,
   canUndo,
   canRedo,
@@ -197,22 +167,12 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
   const isLearning = learnLfoId === selected.id;
   const isDragging = draggingLfoId === selected.id;
   const targetMeta = selected.targetParamId ? ALL_PARAMS_MAP[selected.targetParamId] : null;
-  const activeRoutesCount = lfos.filter((l) => l.enabled && l.targetParamId).length;
 
   const prevLfoIdRef = useRef<number>(selectedLfoId);
   const [tabSwitchAnim, setTabSwitchAnim] = useState<{
     dir: 'next' | 'prev';
     tick: number;
   } | null>(null);
-  const [lastInternalFn, setLastInternalFn] = useState<Exclude<InternalFunctionType, 'none'>>(
-    selected.internalFunction !== 'none' ? selected.internalFunction : 'filter'
-  );
-
-  useEffect(() => {
-    if (selected.internalFunction !== 'none') {
-      setLastInternalFn(selected.internalFunction);
-    }
-  }, [selected.internalFunction]);
 
   useEffect(() => {
     setEditingShapeSlot('A');
@@ -229,9 +189,6 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
       : 'lfo-switch-prev'
     : '';
 
-  const activeInternalFn: Exclude<InternalFunctionType, 'none'> =
-    selected.internalFunction !== 'none' ? selected.internalFunction : lastInternalFn;
-
   const handleToggleMorphOpen = () => {
     setMorphOpen((prev) => {
       if (prev) setEditingShapeSlot('A');
@@ -239,14 +196,11 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
     });
   };
 
-  const gateBarRef = useRef<HTMLDivElement | null>(null);
-  const panDotRef = useRef<HTMLDivElement | null>(null);
   const pulseRingRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const pulseHaloRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const pulseStateRef = useRef({
     lfos,
     modDepthMultiplier,
-    wetDryMix,
     lfoLensBypassed,
   });
 
@@ -254,17 +208,15 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
     pulseStateRef.current = {
       lfos,
       modDepthMultiplier,
-      wetDryMix,
       lfoLensBypassed,
     };
-  }, [lfos, modDepthMultiplier, wetDryMix, lfoLensBypassed]);
+  }, [lfos, modDepthMultiplier, lfoLensBypassed]);
 
   useEffect(() => {
     return audioEngine.subscribe(() => {
       const {
         lfos: currentLfos,
         modDepthMultiplier: modMult,
-        wetDryMix: wetMix,
         lfoLensBypassed: isBypassed,
       } = pulseStateRef.current;
 
@@ -291,7 +243,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
         const depthFactor =
           (audioEngine.telemetry.lfoHumanizeDepthFactor[slot.id] ?? 1) *
           (audioEngine.telemetry.lfoCrossModDepthFactor[slot.id] ?? 1);
-        const rawModDepth = Math.abs(shaped * slot.depth * depthFactor * modMult * wetMix);
+        const rawModDepth = Math.abs(shaped * slot.depth * depthFactor * modMult);
         const clamped = Math.max(0, Math.min(1, rawModDepth));
         const glow = clamped <= 0.004 ? 0 : Math.pow(clamped, 0.72);
         const rgb = hexToRgbTriplet(slot.accentHex);
@@ -330,25 +282,6 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
       }
     });
   }, []);
-
-  useEffect(() => {
-    if (selected.internalFunction !== 'gate' && selected.internalFunction !== 'pan') return;
-    return audioEngine.subscribe(() => {
-      const p = audioEngine.telemetry.effectiveParams;
-      if (gateBarRef.current) {
-        const lvl = p['lens.gate.depth'] ?? 1;
-        const flr = p['lens.gate.floor'] ?? 0.16;
-        const eff = flr + (1 - flr) * lvl;
-        gateBarRef.current.style.transform = `scaleX(${Math.max(0.02, Math.min(1, eff)).toFixed(3)})`;
-      }
-      if (panDotRef.current) {
-        const pan = p['lens.pan.position'] ?? 0.5;
-        const width = p['lens.pan.width'] ?? 0.82;
-        const posPct = 50 + (pan - 0.5) * 92 * width;
-        panDotRef.current.style.left = `${Math.max(4, Math.min(96, posPct)).toFixed(1)}%`;
-      }
-    });
-  }, [selected.internalFunction]);
 
   const handleRateKnob = (norm: number) => {
     if (selected.syncMode) {
@@ -643,106 +576,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* 1. TOP STEREO OUTPUT BAR: TWIN VU METERS + REAL-TIME SPECTRAL ANALYZER + UNDO/REDO + WET/DRY + MOD DEPTH + OUTPUT */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-        <div className="flex flex-wrap items-center gap-3.5">
-          <VuMeterPair />
-          <MiniSpectrumAnalyzer accentHex={selected.accentHex} />
-          <div className="hidden lg:flex flex-col gap-0.5 text-xs">
-            <span className="font-semibold tracking-[0.12em] text-[#cfd5de]">
-              STEREO OUTPUT
-            </span>
-            <span className="font-mono text-[11px] tabular-nums text-[#858d9b]">
-              {activeRoutesCount} / 6 LFO Routes · {Math.round(wetDryMix * 100)}% Wet
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 sm:gap-5">
-          {/* Undo / Redo Hardware Rocker Pair */}
-          <div
-            className="flex items-center rounded-[3px] border border-[#343a46] bg-[#14171d] text-[#e8ebf0] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-            role="group"
-            aria-label="Undo and Redo History"
-          >
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              aria-label={nextUndoLabel ? `Undo: ${nextUndoLabel}` : 'Undo'}
-              title={
-                nextUndoLabel
-                  ? `Undo: ${nextUndoLabel} (⌘Z / Ctrl+Z)`
-                  : 'Nothing to undo (⌘Z / Ctrl+Z)'
-              }
-              className="flex items-center gap-1 border-r border-white/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">UNDO</span>
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              aria-label={nextRedoLabel ? `Redo: ${nextRedoLabel}` : 'Redo'}
-              title={
-                nextRedoLabel
-                  ? `Redo: ${nextRedoLabel} (⇧⌘Z / Ctrl+Y)`
-                  : 'Nothing to redo (⇧⌘Z / Ctrl+Y)'
-              }
-              className="flex items-center gap-1 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-            >
-              <Redo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">REDO</span>
-            </button>
-          </div>
-
-          <RotaryKnob
-            midiId="global.wetDry"
-            midiLabel="Wet / Dry Mix"
-            label="Wet / Dry"
-            value={wetDryMix}
-            defaultValue={1.0}
-            displayValue={formatWetDry(wetDryMix)}
-            size="sm"
-            onChange={onWetDryMixChange}
-            onGestureStart={() => onBeginGesture('Wet / Dry Mix')}
-            onGestureEnd={onEndGesture}
-          />
-          <RotaryKnob
-            midiId="global.modDepth"
-            midiLabel="Global Mod Depth"
-            label="Mod Depth"
-            value={clamp(modDepthMultiplier / 2, 0, 1)}
-            defaultValue={0.5}
-            displayValue={`${Math.round(modDepthMultiplier * 100)}%`}
-            size="sm"
-            onChange={(nextNorm) => {
-              const rawMult = clamp(nextNorm, 0, 1) * 2;
-              const snapped =
-                Math.abs(rawMult - 1.0) < 0.025 ? 1.0 : Number(rawMult.toFixed(2));
-              onModDepthMultiplierChange(snapped);
-            }}
-            onGestureStart={() => onBeginGesture('Global Mod Depth Multiplier')}
-            onGestureEnd={onEndGesture}
-          />
-          <RotaryKnob
-            midiId="global.output"
-            midiLabel="Stereo Output"
-            label="Output"
-            value={masterVolume}
-            defaultValue={0.78}
-            displayValue={`${Math.round(masterVolume * 100)}%`}
-            size="sm"
-            onChange={onMasterVolumeChange}
-            onGestureStart={() => onBeginGesture('Stereo Output Level')}
-            onGestureEnd={onEndGesture}
-          />
-        </div>
-      </div>
-
-      {/* 2. LARGE MAIN OPTICAL CRT LENS OSCILLOSCOPE */}
+    <div className="flex flex-col gap-2">
+      {/* 1. OPTICAL CRT LENS OSCILLOSCOPE */}
       <LensOscilloscope
         lfos={lfos}
         crossMod={crossMod}
@@ -763,9 +598,9 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
 
       {/* 3. DIRECTLY BELOW LFO DISPLAY: LFO ENVELOPE (A·D·S) + OSCILLATOR CALIBRATION + COLLAPSIBLE BAYS */}
       <div className="flex flex-col">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           {/* Attack / Decay / Sustain Envelope Section */}
-          <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-4 transition-colors duration-200 lg:col-span-5">
+          <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5 transition-colors duration-200 lg:col-span-5">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] transition-[background-color,opacity] duration-300"
@@ -774,8 +609,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 opacity: selected.enabled ? 0.55 : 0.16,
               }}
             />
-            <div className="mb-3 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
+            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+            <span className="text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
               LFO ENVELOPE (A · D · S)
             </span>
 
@@ -789,7 +624,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                     `LFO 0${selected.id} Envelope Retrig`
                   )
                 }
-                className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors whitespace-nowrap ${
+                className={`rounded-[2px] border px-2 py-0.5 font-mono text-[9.5px] transition-colors whitespace-nowrap ${
                   selected.envRetrig
                     ? 'border-[#aeb6c2]/70 bg-[#252932] text-[#eceff4]'
                     : 'border-[#303540] bg-[#0e1014] text-[#7c838f] hover:text-[#cfd5de]'
@@ -802,7 +637,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 type="button"
                 onClick={() => audioEngine.triggerLfoEnvelope(selected.id)}
                 title="Manually re-trigger Attack-Decay-Sustain envelope"
-                className="flex items-center gap-1 rounded-[2px] border border-[#444b58] bg-[#1a1d24] px-2 py-0.5 font-mono text-[10px] text-[#d8dce3] hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
+                className="flex items-center gap-1 rounded-[2px] border border-[#444b58] bg-[#1a1d24] px-2 py-0.5 font-mono text-[9.5px] text-[#d8dce3] hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
               >
                 <Zap className="h-2.5 w-2.5 text-amber-400" />
                 <span>TRIG</span>
@@ -810,7 +645,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 py-1">
+          <div className="grid grid-cols-3 gap-1.5 py-0.5">
             <RotaryKnob
               midiId={`lfo.${selected.id}.attack`}
               midiLabel={`LFO 0${selected.id} Attack`}
@@ -818,7 +653,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={selected.attack}
               defaultValue={0.1}
               displayValue={formatAttackMs(selected.attack)}
-              size="md"
+              size="sm"
               onChange={(v) =>
                 onUpdateLfo(
                   selected.id,
@@ -837,7 +672,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={selected.decay}
               defaultValue={0.35}
               displayValue={formatDecayMs(selected.decay)}
-              size="md"
+              size="sm"
               onChange={(v) =>
                 onUpdateLfo(
                   selected.id,
@@ -856,7 +691,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={selected.sustain}
               defaultValue={0.85}
               displayValue={`${Math.round(selected.sustain * 100)}%`}
-              size="md"
+              size="sm"
               onChange={(v) =>
                 onUpdateLfo(
                   selected.id,
@@ -872,7 +707,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
         </div>
 
         {/* Oscillator Calibration with DAW Tempo Sync */}
-        <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-4 transition-colors duration-200 lg:col-span-7">
+        <div className="relative flex flex-col justify-between overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5 transition-colors duration-200 lg:col-span-7">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] transition-[background-color,opacity] duration-300"
@@ -881,8 +716,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               opacity: selected.enabled ? 0.55 : 0.16,
             }}
           />
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+            <span className="text-[10.5px] font-semibold tracking-[0.12em] text-[#d6dbe3]">
               OSCILLATOR CALIBRATION
             </span>
 
@@ -1041,7 +876,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-2 py-1">
+          <div className="grid grid-cols-4 gap-1.5 py-0.5">
             <RotaryKnob
               midiId={`lfo.${selected.id}.rate`}
               midiLabel={`LFO 0${selected.id} Rate`}
@@ -1049,7 +884,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={rateNorm}
               defaultValue={0.45}
               displayValue={rateLabel}
-              size="md"
+              size="sm"
               onChange={handleRateKnob}
               onGestureStart={() =>
                 onBeginGesture(`LFO 0${selected.id} ${selected.syncMode ? 'DAW Division' : 'Rate'}`)
@@ -1064,7 +899,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               defaultValue={0.75}
               bipolar
               displayValue={`${selected.depth >= 0 ? '+' : ''}${Math.round(selected.depth * 100)}%`}
-              size="md"
+              size="sm"
               onChange={(n) =>
                 onUpdateLfo(
                   selected.id,
@@ -1083,7 +918,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={selected.phase / 360}
               defaultValue={0}
               displayValue={`${Math.round(selected.phase)}°`}
-              size="md"
+              size="sm"
               onChange={(n) =>
                 onUpdateLfo(
                   selected.id,
@@ -1102,7 +937,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               value={selected.smooth}
               defaultValue={0.1}
               displayValue={`${Math.round(selected.smooth * 100)}%`}
-              size="md"
+              size="sm"
               onChange={(n) =>
                 onUpdateLfo(
                   selected.id,
@@ -1231,7 +1066,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
       <div
         role="tablist"
         aria-label="LFO Modulation Channels"
-        className="grid grid-cols-2 gap-2.5 rounded-[5px] border border-[#2b3039] bg-[#0e1014] p-2 sm:grid-cols-3 lg:grid-cols-6"
+        className="grid grid-cols-2 gap-2 rounded-[5px] border border-[#2b3039] bg-[#0e1014] p-1.5 sm:grid-cols-3 lg:grid-cols-6"
       >
         {lfos.map((lfo) => {
           const active = lfo.id === selectedLfoId;
@@ -1285,178 +1120,167 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               <div
                 className={`lfo-tab-card relative z-[1] flex h-full flex-col justify-between overflow-hidden rounded-[3px] border ${
                   active
-                    ? '-translate-y-[1.5px] border-[#aeb6c2]/85 bg-[#20252f] text-[#f3f5f8] shadow-[0_6px_16px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.12)]'
-                    : 'translate-y-0 border-[#20242c] bg-[#14161b] text-[#8b929f] hover:-translate-y-[0.5px] hover:border-[#434a57] hover:bg-[#171a21]'
+                    ? '-translate-y-[1px] border-[#aeb6c2]/85 bg-[#20252f] text-[#f3f5f8] shadow-[0_4px_12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]'
+                    : 'translate-y-0 border-[#20242c] bg-[#14161b] text-[#8b929f] hover:border-[#434a57] hover:bg-[#171a21]'
                 }`}
               >
                 <div
-                  className="lfo-tab-lamp pointer-events-none absolute inset-x-0 top-0 h-[2.5px]"
+                  className="lfo-tab-lamp pointer-events-none absolute inset-x-0 top-0 h-[2px]"
                   style={{
                     backgroundColor: lfo.accentHex,
                     opacity: active ? 1 : lfo.enabled ? 0.45 : 0,
                     transform: active ? 'scaleX(1)' : lfo.enabled ? 'scaleX(0.55)' : 'scaleX(0.15)',
-                    boxShadow: active ? `0 0 10px ${lfo.accentHex}99` : 'none',
+                    boxShadow: active ? `0 0 8px ${lfo.accentHex}99` : 'none',
                   }}
                 />
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onSelectLfo(lfo.id)}
-                className="flex w-full flex-col items-start px-3 pt-2.5 pb-2 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80"
-              >
-                <div className="flex w-full items-center justify-between gap-1">
+                {/* Row 1: Channel ID + Status + Assigned Target */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onSelectLfo(lfo.id)}
+                  className="flex w-full flex-col items-start px-2.5 pt-2 pb-1.5 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80"
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span
+                      className="font-mono text-[10.5px] font-semibold tracking-wider transition-colors duration-200 whitespace-nowrap"
+                      style={{ color: lfo.enabled ? lfo.accentHex : active ? '#d6dbe3' : '#747b88' }}
+                    >
+                      LFO 0{lfo.id}
+                    </span>
+                    <span
+                      className={`font-mono text-[8.5px] transition-colors duration-200 whitespace-nowrap ${
+                        lfo.frozen && lfo.enabled ? 'font-semibold text-[#7ce6ff]' : 'text-[#7c838f]'
+                      }`}
+                    >
+                      {lfo.frozen && lfo.enabled ? 'HOLD' : lfo.enabled ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+
                   <span
-                    className="font-mono text-[11px] font-semibold tracking-wider transition-colors duration-200 whitespace-nowrap"
-                    style={{ color: lfo.enabled ? lfo.accentHex : active ? '#d6dbe3' : '#747b88' }}
-                  >
-                    LFO 0{lfo.id}
-                  </span>
-                  <span
-                    className={`font-mono text-[9px] transition-colors duration-200 whitespace-nowrap ${
-                      lfo.frozen && lfo.enabled ? 'font-semibold text-[#7ce6ff]' : 'text-[#7c838f]'
+                    className={`mt-0.5 w-full truncate text-[10.5px] font-medium transition-colors duration-200 ${
+                      active ? 'text-[#e3e7ee]' : 'text-[#b3b9c4]'
                     }`}
                   >
-                    {lfo.frozen && lfo.enabled ? 'HOLD' : lfo.enabled ? 'ON' : 'OFF'}
+                    {fnTag}
                   </span>
+                </button>
+
+                {/* Row 2: Compact Humanize + Phase Lock Toggle Pair */}
+                <div className="grid grid-cols-2 border-t border-white/[0.06] bg-[#0f1116]/80">
+                  <button
+                    type="button"
+                    aria-pressed={lfo.humanize}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateLfo(
+                        lfo.id,
+                        { humanize: !lfo.humanize },
+                        `${lfo.humanize ? 'Disable' : 'Enable'} LFO 0${lfo.id} Humanize`
+                      );
+                    }}
+                    title={`Toggle analog Humanize jitter on LFO 0${lfo.id} rate and depth`}
+                    className={`flex items-center justify-center gap-1 border-r border-white/[0.06] px-1.5 py-1 font-mono text-[8.5px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
+                      lfo.humanize
+                        ? 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/20'
+                        : 'text-[#727a88] hover:bg-[#191d25] hover:text-[#cfd5de]'
+                    }`}
+                  >
+                    <span>HUM</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={lfo.phaseLock}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateLfo(
+                        lfo.id,
+                        { phaseLock: !lfo.phaseLock },
+                        `${lfo.phaseLock ? 'Disable' : 'Enable'} LFO 0${lfo.id} Phase Lock`
+                      );
+                    }}
+                    title={`Toggle Phase Lock on LFO 0${lfo.id} — aligns LFO phase strictly to DAW transport`}
+                    className={`flex items-center justify-center gap-1 px-1.5 py-1 font-mono text-[8.5px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
+                      lfo.phaseLock
+                        ? 'bg-[#8BB8D6]/14 text-[#cfe6f5] hover:bg-[#8BB8D6]/20'
+                        : 'text-[#727a88] hover:bg-[#191d25] hover:text-[#cfd5de]'
+                    }`}
+                  >
+                    <Lock
+                      className={`h-2.5 w-2.5 shrink-0 ${
+                        lfo.phaseLock ? 'text-[#8BB8D6]' : 'text-[#5b6270]'
+                      }`}
+                    />
+                    <span>LOCK</span>
+                  </button>
                 </div>
 
-                <span
-                  className={`mt-1 w-full truncate text-[11px] font-medium transition-colors duration-200 ${
-                    active ? 'text-[#e3e7ee]' : 'text-[#b3b9c4]'
-                  }`}
-                >
-                  {fnTag}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={lfo.humanize}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onUpdateLfo(
-                    lfo.id,
-                    { humanize: !lfo.humanize },
-                    `${lfo.humanize ? 'Disable' : 'Enable'} LFO 0${lfo.id} Humanize`
-                  );
-                }}
-                title={`Toggle analog Humanize jitter on LFO 0${lfo.id} rate and depth`}
-                className={`flex w-full items-center justify-between border-t px-3 py-1.5 font-mono text-[9px] font-semibold tracking-[0.11em] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80 whitespace-nowrap ${
-                  lfo.humanize
-                    ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20'
-                    : 'border-white/[0.06] bg-[#0f1116]/80 text-[#727a88] hover:bg-[#191d25] hover:text-[#cfd5de]'
-                }`}
-              >
-                <span>HUMANIZE</span>
-                <span className={lfo.humanize ? 'text-amber-300' : 'text-[#5b6270]'}>
-                  {lfo.humanize ? 'ON' : 'OFF'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={lfo.phaseLock}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onUpdateLfo(
-                    lfo.id,
-                    { phaseLock: !lfo.phaseLock },
-                    `${lfo.phaseLock ? 'Disable' : 'Enable'} LFO 0${lfo.id} Phase Lock`
-                  );
-                }}
-                title={`Toggle Phase Lock on LFO 0${lfo.id} — aligns LFO phase strictly to global DAW transport position on playback start`}
-                className={`flex w-full items-center justify-between border-t px-3 py-1.5 font-mono text-[9px] font-semibold tracking-[0.11em] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#8BB8D6] whitespace-nowrap ${
-                  lfo.phaseLock
-                    ? 'border-[#8BB8D6]/35 bg-[#8BB8D6]/14 text-[#cfe6f5] hover:bg-[#8BB8D6]/20'
-                    : 'border-white/[0.06] bg-[#0f1116]/80 text-[#727a88] hover:bg-[#191d25] hover:text-[#cfd5de]'
-                }`}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Lock
-                    className={`h-2.5 w-2.5 shrink-0 ${
-                      lfo.phaseLock ? 'text-[#8BB8D6]' : 'text-[#5b6270]'
+                {/* Row 3: Compact Randomise + Copy + Paste Strip */}
+                <div className="grid grid-cols-3 border-t border-white/[0.06] bg-[#0a0c10]/95">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRandomiseLfo(lfo);
+                    }}
+                    title={`Randomise LFO 0${lfo.id} with a new seeded musical waveform${
+                      lfo.randomSeed !== undefined ? ` (last seed #${lfo.randomSeed})` : ''
                     }`}
-                  />
-                  <span>PHASE LOCK</span>
-                </span>
-                <span className={lfo.phaseLock ? 'text-[#8BB8D6]' : 'text-[#5b6270]'}>
-                  {lfo.phaseLock ? 'ON' : 'OFF'}
-                </span>
-              </button>
+                    className="flex items-center justify-center gap-0.5 border-r border-white/[0.06] px-1 py-1 font-mono text-[8.5px] font-semibold text-[#9aa2b0] transition-colors hover:bg-[#1b2029] hover:text-[#f3f5f8] whitespace-nowrap"
+                  >
+                    <Dices className="h-2.5 w-2.5 shrink-0 text-[#aeb6c2]" />
+                    <span>RND</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleRandomiseLfo(lfo);
-                }}
-                title={`Randomise LFO 0${lfo.id} with a new seeded musical waveform${
-                  lfo.randomSeed !== undefined ? ` (last seed #${lfo.randomSeed})` : ''
-                }`}
-                className="flex w-full items-center justify-between gap-1 border-t border-white/[0.06] bg-[#0c0e13]/90 px-3 py-1.5 font-mono text-[9px] font-semibold tracking-[0.1em] text-[#9aa2b0] transition-colors hover:bg-[#1b2029] hover:text-[#f3f5f8] active:bg-[#252b36] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80 whitespace-nowrap"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Dices className="h-3 w-3 shrink-0 text-[#aeb6c2]" />
-                  <span>RANDOMISE LFO</span>
-                </span>
-                {lfo.randomSeed !== undefined && (
-                  <span className="tabular-nums text-[8.5px] text-[#7c8594]">
-                    #{lfo.randomSeed}
-                  </span>
-                )}
-              </button>
-
-              {/* Copy / Paste LFO Settings Rocker Pair */}
-              <div className="grid grid-cols-2 border-t border-white/[0.06] bg-[#0a0c10]/95">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCopyLfo(lfo);
-                  }}
-                  title={`Copy all waveform, envelope, morph, and sequencer settings from LFO 0${lfo.id}`}
-                  className={`flex items-center justify-center gap-1 border-r border-white/[0.06] px-2 py-1.5 font-mono text-[9px] font-semibold tracking-[0.1em] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80 whitespace-nowrap ${
-                    copiedLfo?.sourceId === lfo.id
-                      ? 'bg-[#222833] text-[#f3f5f8]'
-                      : 'text-[#8c94a3] hover:bg-[#191e27] hover:text-[#f3f5f8]'
-                  }`}
-                >
-                  <Copy
-                    className={`h-2.5 w-2.5 shrink-0 ${
-                      copiedLfo?.sourceId === lfo.id ? 'text-amber-300' : 'text-[#7c8494]'
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCopyLfo(lfo);
+                    }}
+                    title={`Copy all waveform, envelope, morph, and sequencer settings from LFO 0${lfo.id}`}
+                    className={`flex items-center justify-center gap-0.5 border-r border-white/[0.06] px-1 py-1 font-mono text-[8.5px] font-semibold transition-colors whitespace-nowrap ${
+                      copiedLfo?.sourceId === lfo.id
+                        ? 'bg-[#222833] text-[#f3f5f8]'
+                        : 'text-[#8c94a3] hover:bg-[#191e27] hover:text-[#f3f5f8]'
                     }`}
-                  />
-                  <span>{copiedLfo?.sourceId === lfo.id ? 'COPIED' : 'COPY'}</span>
-                </button>
+                  >
+                    <Copy
+                      className={`h-2.5 w-2.5 shrink-0 ${
+                        copiedLfo?.sourceId === lfo.id ? 'text-amber-300' : 'text-[#7c8494]'
+                      }`}
+                    />
+                    <span>CPY</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={!copiedLfo}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePasteLfo(lfo);
-                  }}
-                  title={
-                    copiedLfo
-                      ? `Paste settings from LFO 0${copiedLfo.sourceId} into LFO 0${lfo.id}`
-                      : 'Copy an LFO slot first to enable Paste'
-                  }
-                  className={`flex items-center justify-center gap-1 px-2 py-1.5 font-mono text-[9px] font-semibold tracking-[0.1em] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#6BD4A8] whitespace-nowrap ${
-                    copiedLfo
-                      ? 'text-[#a9b4c4] hover:bg-[#1a2623] hover:text-[#d6f8e8] active:bg-[#22332e]'
-                      : 'cursor-not-allowed text-[#484f5c] opacity-55'
-                  }`}
-                >
-                  <ClipboardPaste
-                    className={`h-2.5 w-2.5 shrink-0 ${
-                      copiedLfo ? 'text-[#6BD4A8]' : 'text-[#484f5c]'
+                  <button
+                    type="button"
+                    disabled={!copiedLfo}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePasteLfo(lfo);
+                    }}
+                    title={
+                      copiedLfo
+                        ? `Paste settings from LFO 0${copiedLfo.sourceId} into LFO 0${lfo.id}`
+                        : 'Copy an LFO slot first to enable Paste'
+                    }
+                    className={`flex items-center justify-center gap-0.5 px-1 py-1 font-mono text-[8.5px] font-semibold transition-colors whitespace-nowrap ${
+                      copiedLfo
+                        ? 'text-[#a9b4c4] hover:bg-[#1a2623] hover:text-[#d6f8e8]'
+                        : 'cursor-not-allowed text-[#484f5c] opacity-55'
                     }`}
-                  />
-                  <span>PASTE</span>
-                </button>
-              </div>
+                  >
+                    <ClipboardPaste
+                      className={`h-2.5 w-2.5 shrink-0 ${
+                        copiedLfo ? 'text-[#6BD4A8]' : 'text-[#484f5c]'
+                      }`}
+                    />
+                    <span>PST</span>
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -1464,7 +1288,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
       </div>
 
       {/* 5. ACTIVE LFO ROUTING & OPTIONAL INTERNAL FX TOOLBAR */}
-      <div className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#14161c] px-4 py-2.5 transition-colors duration-200">
+      <div className="relative flex flex-wrap items-center justify-between gap-2 overflow-hidden rounded-[4px] border border-[#2d323b] bg-[#14161c] px-3 py-1.5 transition-colors duration-200">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 left-0 w-[2.5px] transition-[background-color,box-shadow] duration-300"
@@ -1551,44 +1375,81 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Optional Additional Internal Function Selector (Filter / Gate / Pan) */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[10px] tracking-wider text-[#828996] whitespace-nowrap">
-            INTERNAL FX:
-          </span>
-          <div className="flex items-center rounded-[3px] border border-[#2d323b] bg-[#0d0f13] p-0.5">
-            {(
-              [
-                { id: 'none', label: 'Off' },
-                { id: 'filter', label: 'Filter' },
-                { id: 'gate', label: 'Gate' },
-                { id: 'pan', label: 'Pan' },
-              ] as const
-            ).map((opt) => {
-              const active = selected.internalFunction === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSetInternalFunction(selected.id, opt.id)}
-                  className={`rounded-[2px] px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-[#c9cfd8] font-semibold text-[#111317]'
-                      : 'text-[#8e95a3] hover:text-[#e5e8ee]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        {/* Global Mod Depth & Undo / Redo History Controls */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 rounded-[3px] border border-[#2d323b] bg-[#0e1014] px-2 py-1">
+            <span className="font-mono text-[9.5px] font-semibold tracking-wider text-[#8d95a3] whitespace-nowrap">
+              MOD DEPTH
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              step={1}
+              aria-label="Global Modulation Depth"
+              value={Math.round(modDepthMultiplier * 100)}
+              onPointerDown={() => onBeginGesture('Global Mod Depth Multiplier')}
+              onPointerUp={onEndGesture}
+              onChange={(e) => {
+                const rawMult = Number(e.target.value) / 100;
+                const snapped = Math.abs(rawMult - 1.0) < 0.03 ? 1.0 : Number(rawMult.toFixed(2));
+                onModDepthMultiplierChange(snapped);
+              }}
+              className="h-1 w-20 cursor-pointer rounded-full bg-[#2a303c] accent-amber-400"
+            />
+            <button
+              type="button"
+              onClick={() => onModDepthMultiplierChange(1.0)}
+              title="Click to reset Global Mod Depth to 100%"
+              className="w-9 text-right font-mono text-[10px] font-semibold tabular-nums text-[#e6e9ef] hover:text-amber-300"
+            >
+              {Math.round(modDepthMultiplier * 100)}%
+            </button>
+          </div>
+
+          <div
+            className="flex items-center rounded-[3px] border border-[#343a46] bg-[#14171d] text-[#e8ebf0]"
+            role="group"
+            aria-label="Undo and Redo History"
+          >
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label={nextUndoLabel ? `Undo: ${nextUndoLabel}` : 'Undo'}
+              title={
+                nextUndoLabel
+                  ? `Undo: ${nextUndoLabel} (⌘Z / Ctrl+Z)`
+                  : 'Nothing to undo (⌘Z / Ctrl+Z)'
+              }
+              className="flex items-center gap-1 border-r border-white/10 px-2 py-1 font-mono text-[9.5px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="h-3 w-3" />
+              <span className="hidden sm:inline">UNDO</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label={nextRedoLabel ? `Redo: ${nextRedoLabel}` : 'Redo'}
+              title={
+                nextRedoLabel
+                  ? `Redo: ${nextRedoLabel} (⇧⌘Z / Ctrl+Y)`
+                  : 'Nothing to redo (⇧⌘Z / Ctrl+Y)'
+              }
+              className="flex items-center gap-1 px-2 py-1 font-mono text-[9.5px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="h-3 w-3" />
+              <span className="hidden sm:inline">REDO</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {/* 5 & 6. WAVEFORM SELECTOR STRIP + COLLAPSIBLE CONDITIONAL INTERNAL MODULE BAY */}
+      {/* 5. WAVEFORM SELECTOR STRIP */}
       <div className="flex flex-col">
-      <div className="rounded-[4px] border border-[#2d323b] bg-[#13151a] p-3.5">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+      <div className="rounded-[4px] border border-[#2d323b] bg-[#13151a] p-2.5">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="tracking-[0.12em] text-[#8d95a3]">
               WAVEFORM SELECTOR
@@ -1728,141 +1589,6 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
           />
         </div>
       </div>
-
-      {/* 6. CONDITIONAL INTERNAL MODULE BAY (ONLY SHOWN WHEN ASSIGNED TO FILTER, GATE, OR PAN) */}
-      <CollapsibleBay isOpen={selected.internalFunction !== 'none'} topSpacingClass="pt-5">
-        <div className="rounded-[4px] border border-[#464d59] bg-[#161920] p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-            <div className="flex items-center gap-2.5">
-              <span
-                className="font-mono text-[11px] font-semibold tracking-wider transition-colors duration-200"
-                style={{ color: selected.accentHex }}
-              >
-                LFO 0{selected.id} INTERNAL MODULE · {activeInternalFn.toUpperCase()}
-              </span>
-
-              {activeInternalFn === 'filter' && (
-                <div className="flex items-center gap-1">
-                  {(
-                    [
-                      { id: 'lowpass', label: 'LP' },
-                      { id: 'bandpass', label: 'BP' },
-                      { id: 'highpass', label: 'HP' },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onFilterModeChange(m.id)}
-                      className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                        filterMode === m.id
-                          ? 'border-[#cbd2dc] bg-[#2a2f39] text-[#f3f5f8]'
-                          : 'border-[#2b303a] bg-[#0e1014] text-[#7c838f] hover:text-[#cfd5de]'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {activeInternalFn === 'gate' && (
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[9px] text-[#7d8491]">VCA</span>
-                  <div className="h-1.5 w-20 overflow-hidden rounded-[1px] bg-[#0b0d10] ring-1 ring-white/10">
-                    <div
-                      ref={gateBarRef}
-                      className="h-full w-full origin-left bg-[#6BD4A8]"
-                      style={{ transform: 'scaleX(1)' }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {activeInternalFn === 'pan' && (
-                <div className="flex items-center gap-1.5 font-mono text-[9px] text-[#7d8491]">
-                  <span>L</span>
-                  <div className="relative h-2 w-24 rounded-[1px] bg-[#0b0d10] ring-1 ring-white/10">
-                    <div className="absolute left-1/2 top-0 h-full w-[1px] bg-white/15" />
-                    <div
-                      ref={panDotRef}
-                      style={{ left: '50%' }}
-                      className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#E07A5F] shadow-[0_0_6px_#E07A5F]"
-                    />
-                  </div>
-                  <span>R</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-[10px] text-[#8e95a3]">Modulating:</span>
-              {INTERNAL_FUNCTION_PARAMS[activeInternalFn].map((pid) => {
-                const pm = ALL_PARAMS_MAP[pid];
-                const isTarget = selected.targetParamId === pid;
-                return (
-                  <button
-                    key={pid}
-                    type="button"
-                    onClick={() =>
-                      onUpdateLfo(
-                        selected.id,
-                        { targetParamId: pid, enabled: true },
-                        `LFO 0${selected.id} → ${pm.name}`
-                      )
-                    }
-                    className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors whitespace-nowrap ${
-                      isTarget
-                        ? 'border-[#cbd2dc] bg-[#2a2f39] text-[#f3f5f8]'
-                        : 'border-[#2f343e] bg-[#0e1014] text-[#828996] hover:text-[#e5e8ee]'
-                    }`}
-                  >
-                    {pm.shortName}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={() => onSetInternalFunction(selected.id, 'none')}
-                className="ml-1 rounded-[2px] border border-[#3a404c] bg-[#0f1115] px-2 py-0.5 font-mono text-[10px] text-[#9ca3af] hover:text-white"
-              >
-                Remove FX
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-around gap-4 py-1">
-            {INTERNAL_FUNCTION_PARAMS[activeInternalFn].map((pid) => {
-              const meta = ALL_PARAMS_MAP[pid];
-              const val = params[pid] ?? meta.defaultValue;
-              return (
-                <RotaryKnob
-                  key={pid}
-                  paramId={pid}
-                  midiLabel={`${meta.pluginName}: ${meta.name}`}
-                  label={meta.name}
-                  value={val}
-                  defaultValue={meta.defaultValue}
-                  displayValue={meta.formatValue(val)}
-                  size="md"
-                  bipolar={pid === 'lens.pan.position'}
-                  disabled={lfoLensBypassed}
-                  assignedLfos={getLfoBadgesForParam(lfos, pid)}
-                  isDropCandidate={draggingLfoId !== null}
-                  isDropHovered={hoveredParamId === pid}
-                  learnActive={learnLfoId !== null}
-                  onChange={(v) => onParamChange(pid, v)}
-                  onGestureStart={() => onBeginGesture(`${meta.pluginName}: ${meta.name}`)}
-                  onGestureEnd={onEndGesture}
-                  onLearnCapture={onLearnCapture}
-                  onClearModulation={onClearModulation}
-                />
-              );
-            })}
-          </div>
-        </div>
-      </CollapsibleBay>
       </div>
     </div>
   );

@@ -54,8 +54,8 @@ interface LensOscilloscopeProps {
   onEndGesture?: () => void;
 }
 
-const PAD_X = 24;
-const PAD_Y = 24;
+const PAD_X = 20;
+const PAD_Y = 16;
 const GRAB_RADIUS_PX = 14;
 const DRAG_DEADZONE_PX = 4;
 const DRAG_SENSITIVITY = 0.65; // Calm, weighted precision movement (less sensitive)
@@ -2328,9 +2328,9 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
         )}
       </div>
 
-      {/* Large Main Recessed Machined Silver Bezel + CRT Glass */}
-      <div className="rounded-[6px] border border-[#68707e]/65 bg-gradient-to-b from-[#454a54] via-[#1c1f25] to-[#2e333c] p-[4px] shadow-[0_12px_32px_rgba(0,0,0,0.72)]">
-        <div className="lens-crt-glass relative h-[270px] w-full overflow-hidden rounded-[3px] sm:h-[304px]">
+      {/* Main Recessed Machined Silver Bezel + Compact Widescreen CRT Glass */}
+      <div className="rounded-[5px] border border-[#68707e]/65 bg-gradient-to-b from-[#454a54] via-[#1c1f25] to-[#2e333c] p-[3px] shadow-[0_8px_22px_rgba(0,0,0,0.72)]">
+        <div className="lens-crt-glass relative h-[156px] w-full overflow-hidden rounded-[3px] sm:h-[172px]">
           <canvas
             ref={canvasRef}
             onPointerDown={handlePointerDown}

@@ -2,15 +2,55 @@
 
 @layer base {
   :root {
-    --font-sans: "Barlow", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    color-scheme: dark;
+    --font-sans: "Barlow", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    --font-mono: "IBM Plex Mono", "SF Mono", Menlo, Monaco, ui-monospace, SFMono-Regular, monospace;
   }
 
+  html,
   body {
     font-family: var(--font-sans);
     background-color: #0b0c0e;
     color: #e6e8ec;
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Prevent macOS WKWebView / JUCE from applying default native Aqua form chrome */
+  select,
+  button,
+  input {
+    -webkit-appearance: none;
+    appearance: none;
+    font-family: inherit;
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #f3f5f8 0%, #aeb6c2 100%);
+    border: 1px solid #101318;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+    cursor: pointer;
+  }
+
+  input[type='range']::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #f3f5f8 0%, #aeb6c2 100%);
+    border: 1px solid #101318;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+    cursor: pointer;
+  }
+
+  select option,
+  select optgroup {
+    background-color: #111318;
+    color: #e6e9ef;
   }
 }
 
