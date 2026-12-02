@@ -1,11 +1,11 @@
 #include "PluginEditor.h"
 #include "LFOLensBinaryData.h"
-#include <array>
+#include <cmath>
 #include <cstring>
 
 namespace
 {
-/** Normalizes requested asset URLs from WebView (relative or scheme-prefixed) into embedded zip keys. */
+/** Normalizes requested asset URLs from WebView (relative or scheme-prefixed) into BinaryData asset keys. */
 juce::String normalizeAssetPath (juce::String rawPath)
 {
     rawPath = rawPath.replaceCharacter ('\\', '/');
@@ -55,12 +55,47 @@ juce::var LFOLensAudioProcessorEditor::createHostInfoVar()
     return juce::var (obj);
 }
 
-/** Configures the JUCE 8 WebView resource provider and native event bridge. */
+/**
+ * Provides an in-memory localStorage fallback if macOS AUHostingService blocks
+ * sandboxed WKWebView storage access at document start.
+ */
+juce::String LFOLensAudioProcessorEditor::createSandboxPolyfillScript()
+{
+    return R"JS(
+(function() {
+  try {
+    var k = '__lfolens_storage_probe__';
+    window.localStorage.setItem(k, '1');
+    window.localStorage.removeItem(k);
+  } catch (_err) {
+    var mem = Object.create(null);
+    var fallback = {
+      getItem: function(key) { return Object.prototype.hasOwnProperty.call(mem, key) ? mem[key] : null; },
+      setItem: function(key, val) { mem[String(key)] = String(val); },
+      removeItem: function(key) { delete mem[String(key)]; },
+      clear: function() { mem = Object.create(null); },
+      key: function(i) { return Object.keys(mem)[i] || null; },
+      get length() { return Object.keys(mem).length; }
+    };
+    try {
+      Object.defineProperty(window, 'localStorage', { value: fallback, configurable: true });
+    } catch (_e2) {}
+  }
+})();
+)JS";
+}
+
+/**
+ * Configures the JUCE 8 WebView resource provider, offline sandbox shims, native event bridge,
+ * and on Windows an explicit writable WebView2 UserDataFolder in temp storage.
+ */
 juce::WebBrowserComponent::Options LFOLensAudioProcessorEditor::createWebViewOptions (
     LFOLensAudioProcessorEditor& editor)
 {
     auto options = juce::WebBrowserComponent::Options {}
                        .withNativeIntegrationEnabled()
+                       .withKeepPageLoadedWhenBrowserIsHidden()
+                       .withUserScript (createSandboxPolyfillScript())
                        .withInitialisationData ("lfoLensHost", createHostInfoVar())
                        .withResourceProvider (
                            [&editor] (const juce::String& url)
@@ -81,13 +116,19 @@ juce::WebBrowserComponent::Options LFOLensAudioProcessorEditor::createWebViewOpt
                            });
 
 #if JUCE_WINDOWS
+    // Windows WebView2 requires an explicit writable UserDataFolder inside temp storage
+    // because DAW install directories (e.g. Program Files\Common Files\VST3) are read-only.
     const auto userDataDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                                  .getChildFile ("DazCorp_LFOLens_WebView2");
+    userDataDir.createDirectory();
+
     options = options.withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
                   .withWinWebView2Options (
                       juce::WebBrowserComponent::Options::WinWebView2 {}
                           .withUserDataFolder (userDataDir)
-                          .withStatusBarDisabled());
+                          .withBackgroundColour (juce::Colour (0xff0a0b0e))
+                          .withStatusBarDisabled()
+                          .withBuiltInErrorPageDisabled());
 #endif
 
     return options;
@@ -164,7 +205,7 @@ void LFOLensAudioProcessorEditor::sendResponse (const juce::var& requestId,
     webView.emitEventIfBrowserIsVisible ("lfoLensResponse", juce::var (resp));
 }
 
-/** Handles WebView RPC commands (ready, setDspConfig, triggerCcPulse, setManualCc). */
+/** Handles WebView RPC commands (ready, triggerCcPulse, setManualCc). */
 void LFOLensAudioProcessorEditor::handleWebRequest (const juce::var& message)
 {
     if (! message.isObject())
@@ -235,7 +276,10 @@ void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
     audioProcessor.clearUnusedMidiCcSlots (activeSlotCount);
 }
 
-/** Extracts the embedded Vite web UI zip archive once per process and shares it across instances. */
+/**
+ * Loads all embedded offline UI resources directly from juce_add_binary_data (LFOLensBinaryData)
+ * once per process and shares them across plugin instances with zero runtime zip extraction.
+ */
 const std::unordered_map<std::string, LFOLensAudioProcessorEditor::EmbeddedAsset>&
 LFOLensAudioProcessorEditor::getSharedWebAssets()
 {
@@ -243,33 +287,34 @@ LFOLensAudioProcessorEditor::getSharedWebAssets()
     {
         std::unordered_map<std::string, EmbeddedAsset> map;
 
-        juce::MemoryInputStream zipStream (LFOLensBinaryData::web_dist_zip,
-                                           static_cast<size_t> (LFOLensBinaryData::web_dist_zipSize),
-                                           false);
-        juce::ZipFile archive (zipStream);
-
-        const int entryCount = archive.getNumEntries();
-        for (int i = 0; i < entryCount; ++i)
+        for (int i = 0; i < LFOLensBinaryData::namedResourceListSize; ++i)
         {
-            const auto* entry = archive.getEntry (i);
-            if (entry == nullptr || entry->filename.endsWithChar ('/'))
+            int dataSize = 0;
+            const char* rawData = LFOLensBinaryData::getNamedResource (
+                LFOLensBinaryData::namedResourceList[i], dataSize);
+            if (rawData == nullptr || dataSize <= 0)
                 continue;
 
-            if (auto entryStream = std::unique_ptr<juce::InputStream> (archive.createStreamForEntry (i)))
-            {
-                juce::MemoryBlock block;
-                entryStream->readIntoMemoryBlock (block);
+            std::vector<std::byte> bytes (static_cast<size_t> (dataSize));
+            std::memcpy (bytes.data(), rawData, static_cast<size_t> (dataSize));
 
-                std::vector<std::byte> bytes (block.getSize());
-                if (block.getSize() > 0)
-                    std::memcpy (bytes.data(), block.getData(), block.getSize());
+            const auto normalized = normalizeAssetPath (LFOLensBinaryData::originalFilenames[i]);
+            const auto ext = normalized.fromLastOccurrenceOf (".", false, false).toLowerCase();
 
-                const auto normalized = normalizeAssetPath (entry->filename);
-                const auto ext = normalized.fromLastOccurrenceOf (".", false, false).toLowerCase();
+            map.emplace (normalized.toStdString(),
+                         EmbeddedAsset { std::move (bytes), getMimeTypeForExtension (ext) });
+        }
 
-                map.emplace (normalized.toStdString(),
-                             EmbeddedAsset { std::move (bytes), getMimeTypeForExtension (ext) });
-            }
+        // Guarantee index.html is always indexed directly even if filenames are remapped
+        if (map.find ("index.html") == map.end()
+            && LFOLensBinaryData::index_html != nullptr
+            && LFOLensBinaryData::index_htmlSize > 0)
+        {
+            std::vector<std::byte> bytes (static_cast<size_t> (LFOLensBinaryData::index_htmlSize));
+            std::memcpy (bytes.data(),
+                         LFOLensBinaryData::index_html,
+                         static_cast<size_t> (LFOLensBinaryData::index_htmlSize));
+            map.emplace ("index.html", EmbeddedAsset { std::move (bytes), "text/html" });
         }
 
         return map;
@@ -278,6 +323,7 @@ LFOLensAudioProcessorEditor::getSharedWebAssets()
     return cache;
 }
 
+/** Serves embedded offline BinaryData assets through JUCE 8 WebBrowserComponent's ResourceProvider. */
 std::optional<juce::WebBrowserComponent::Resource> LFOLensAudioProcessorEditor::getResource (
     const juce::String& url) const
 {

@@ -34,6 +34,7 @@ private:
                        const juce::String& error = {});
 
     static juce::var createHostInfoVar();
+    static juce::String createSandboxPolyfillScript();
     static juce::WebBrowserComponent::Options createWebViewOptions (LFOLensAudioProcessorEditor& editor);
     static const std::unordered_map<std::string, EmbeddedAsset>& getSharedWebAssets();
     static juce::String getMimeTypeForExtension (const juce::String& extension);

@@ -6,6 +6,58 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# On Windows, fetch the Microsoft.Web.WebView2 NuGet package BEFORE initializing JUCE 8
+# so JUCE's FindWebView2 resolves JUCE_WEBVIEW2_PACKAGE_LOCATION cleanly on first configure.
+if(WIN32)
+    set(WEBVIEW2_FETCH_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/webview2")
+    file(GLOB_RECURSE EXISTING_WEBVIEW2_HEADERS "${WEBVIEW2_FETCH_DIR}/*WebView2.h")
+
+    if(NOT EXISTING_WEBVIEW2_HEADERS)
+        file(MAKE_DIRECTORY "${WEBVIEW2_FETCH_DIR}")
+        find_program(NUGET_EXECUTABLE NAMES nuget nuget.exe)
+        if(NUGET_EXECUTABLE)
+            message(STATUS "Fetching Microsoft.Web.WebView2 via NuGet...")
+            execute_process(
+                COMMAND "${NUGET_EXECUTABLE}" install Microsoft.Web.WebView2
+                        -OutputDirectory "${WEBVIEW2_FETCH_DIR}"
+                        -NonInteractive
+                RESULT_VARIABLE NUGET_RES
+            )
+            if(NOT NUGET_RES EQUAL 0)
+                message(WARNING "NuGet install returned ${NUGET_RES}; falling back to direct NuGet package download.")
+            endif()
+        endif()
+
+        file(GLOB_RECURSE EXISTING_WEBVIEW2_HEADERS "${WEBVIEW2_FETCH_DIR}/*WebView2.h")
+        if(NOT EXISTING_WEBVIEW2_HEADERS)
+            set(WEBVIEW2_VER "1.0.2903.40")
+            set(WEBVIEW2_NUPKG "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2.${WEBVIEW2_VER}.zip")
+            message(STATUS "Downloading Microsoft.Web.WebView2 ${WEBVIEW2_VER} NuGet package...")
+            file(DOWNLOAD
+                "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VER}"
+                "${WEBVIEW2_NUPKG}"
+                TLS_VERIFY ON
+                STATUS DOWNLOAD_STATUS
+            )
+            list(GET DOWNLOAD_STATUS 0 DOWNLOAD_CODE)
+            if(NOT DOWNLOAD_CODE EQUAL 0)
+                message(FATAL_ERROR "Failed to download Microsoft.Web.WebView2 NuGet package: ${DOWNLOAD_STATUS}")
+            endif()
+            file(ARCHIVE_EXTRACT
+                INPUT "${WEBVIEW2_NUPKG}"
+                DESTINATION "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2.${WEBVIEW2_VER}"
+            )
+        endif()
+
+        file(GLOB_RECURSE EXISTING_WEBVIEW2_HEADERS "${WEBVIEW2_FETCH_DIR}/*WebView2.h")
+        if(NOT EXISTING_WEBVIEW2_HEADERS)
+            message(FATAL_ERROR "Microsoft.Web.WebView2 package is missing WebView2.h under ${WEBVIEW2_FETCH_DIR}.")
+        endif()
+    endif()
+
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${WEBVIEW2_FETCH_DIR}" CACHE PATH "WebView2 NuGet package directory" FORCE)
+endif()
+
 # Fetch JUCE 8 automatically so CI and local builds require no manual submodules
 include(FetchContent)
 FetchContent_Declare(
@@ -16,72 +68,20 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-# On Windows, ensure the Microsoft.Web.WebView2 NuGet package is available for JUCE 8 WebView2
-if(WIN32)
-    set(WEBVIEW2_FETCH_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/webview2")
-    file(GLOB EXISTING_WEBVIEW2_DIRS "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2*")
-
-    if(NOT EXISTING_WEBVIEW2_DIRS)
-        file(MAKE_DIRECTORY "${WEBVIEW2_FETCH_DIR}")
-        find_program(NUGET_EXECUTABLE NAMES nuget nuget.exe)
-        if(NUGET_EXECUTABLE)
-            message(STATUS "Fetching Microsoft.Web.WebView2 via NuGet...")
-            execute_process(
-                COMMAND "${NUGET_EXECUTABLE}" install Microsoft.Web.WebView2 -OutputDirectory "${WEBVIEW2_FETCH_DIR}" -NonInteractive
-                RESULT_VARIABLE NUGET_RES
-            )
-            if(NOT NUGET_RES EQUAL 0)
-                message(WARNING "NuGet install returned ${NUGET_RES}; falling back to direct download.")
-            endif()
-        endif()
-
-        file(GLOB EXISTING_WEBVIEW2_DIRS "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2*")
-        if(NOT EXISTING_WEBVIEW2_DIRS)
-            set(WEBVIEW2_VER "1.0.2903.40")
-            set(WEBVIEW2_NUPKG "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2.${WEBVIEW2_VER}.zip")
-            message(STATUS "Downloading Microsoft.Web.WebView2 ${WEBVIEW2_VER} directly...")
-            file(DOWNLOAD
-                "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VER}"
-                "${WEBVIEW2_NUPKG}"
-                TLS_VERIFY ON
-                STATUS DOWNLOAD_STATUS
-            )
-            list(GET DOWNLOAD_STATUS 0 DOWNLOAD_CODE)
-            if(NOT DOWNLOAD_CODE EQUAL 0)
-                message(FATAL_ERROR "Failed to download Microsoft.Web.WebView2 package: ${DOWNLOAD_STATUS}")
-            endif()
-            file(ARCHIVE_EXTRACT
-                INPUT "${WEBVIEW2_NUPKG}"
-                DESTINATION "${WEBVIEW2_FETCH_DIR}/Microsoft.Web.WebView2.${WEBVIEW2_VER}"
-            )
-        endif()
-    endif()
-
-    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${WEBVIEW2_FETCH_DIR}" CACHE PATH "WebView2 NuGet package directory" FORCE)
-endif()
-
-# Verify that the Vite Web UI bundle (dist/) was built before configuring CMake
+# Verify the fully offline single-file React/Tailwind Web UI bundle (dist/index.html) exists
 set(WEB_DIST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dist")
-if(NOT EXISTS "${WEB_DIST_DIR}/index.html")
-    message(FATAL_ERROR "Web UI bundle not found at ${WEB_DIST_DIR}/index.html. Run 'npm run build' before running CMake.")
+set(WEB_DIST_INDEX "${WEB_DIST_DIR}/index.html")
+if(NOT EXISTS "${WEB_DIST_INDEX}")
+    message(FATAL_ERROR "Offline Web UI bundle not found at ${WEB_DIST_INDEX}. Run 'npm run build' before running CMake.")
 endif()
 
-# Archive dist/ into a single zip embedded via juce_add_binary_data
-set(WEB_DIST_ZIP "${CMAKE_CURRENT_BINARY_DIR}/web_dist.zip")
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E tar cf "${WEB_DIST_ZIP}" --format=zip .
-    WORKING_DIRECTORY "${WEB_DIST_DIR}"
-    RESULT_VARIABLE ZIP_RESULT
-)
-if(NOT ZIP_RESULT EQUAL 0)
-    message(FATAL_ERROR "Failed to create embedded web asset archive ${WEB_DIST_ZIP} (exit code ${ZIP_RESULT}).")
-endif()
-
+# Embed the fully offline single-file HTML bundle directly into the plugin binary via juce_add_binary_data.
+# CMake tracks dist/index.html directly as a build dependency (no configure-time zip step or runtime unzip).
 juce_add_binary_data(LFOLensWebAssets
     NAMESPACE LFOLensBinaryData
     HEADER_NAME LFOLensBinaryData.h
     SOURCES
-        "${WEB_DIST_ZIP}"
+        "${WEB_DIST_INDEX}"
 )
 set_target_properties(LFOLensWebAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
@@ -91,7 +91,7 @@ else()
     set(LFO_LENS_FORMATS VST3 Standalone)
 endif()
 
-# Single unified LFO Lens plugin (AU MIDI FX + VST3) — zero disk scanning, zero plugin hosting
+# Single unified LFO Lens plugin (AU MIDI FX + VST3) — zero disk scanning, zero external URLs
 juce_add_plugin(LFOLens
     COMPANY_NAME "Daz Corp"
     BUNDLE_ID "com.dazcorp.lfolens"
