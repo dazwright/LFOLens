@@ -44,7 +44,8 @@ export const BayHeader: React.FC<BayHeaderProps> = ({
         <button
           type="button"
           onClick={onClose}
-          title={closeTitle}
+          data-tip-title="Close Panel"
+          data-tip={closeTitle}
           className="flex items-center gap-1 rounded-[2px] border border-[#303540] bg-[#0e1014] px-2 py-0.5 font-mono text-[10px] text-[#8e95a3] transition-colors hover:border-[#626a79] hover:text-white whitespace-nowrap"
         >
           <X className="h-3 w-3" />

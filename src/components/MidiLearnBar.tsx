@@ -92,6 +92,8 @@ export const MidiLearnBar: React.FC = () => {
               </label>
               <button
                 type="submit"
+                data-tip-title="Manual CC Link"
+                data-tip="Bind the armed LFO Lens knob to the entered MIDI Channel and CC number."
                 className="rounded-[2px] bg-[#5ec9e6] px-2 py-0.5 font-semibold text-[#091217] transition-colors hover:bg-[#82daf0] whitespace-nowrap"
               >
                 LINK CC
@@ -108,7 +110,8 @@ export const MidiLearnBar: React.FC = () => {
           <button
             type="button"
             onClick={() => void midi.reconnectMidi()}
-            title="Rescan connected USB / Bluetooth MIDI controllers"
+            data-tip-title="Rescan Hardware MIDI"
+            data-tip="Refresh connected USB or Bluetooth MIDI controllers so you can map physical knobs to LFO Lens."
             className="flex items-center gap-1 rounded-[2px] border border-[#3a5563] bg-[#121d24] px-2 py-1 font-mono text-[10px] text-[#b4d4e0] transition-colors hover:border-[#6ccfe8] hover:text-white whitespace-nowrap"
           >
             <RefreshCw className="h-3 w-3" />
@@ -118,6 +121,8 @@ export const MidiLearnBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowTable((prev) => !prev)}
+            data-tip-title="Hardware MIDI CC Map"
+            data-tip="Show or hide all hardware MIDI controller knobs currently mapped to LFO Lens controls."
             className="flex items-center gap-1 rounded-[2px] border border-[#3a5563] bg-[#121d24] px-2 py-1 font-mono text-[10px] tabular-nums text-[#cde6f0] transition-colors hover:border-[#6ccfe8] hover:text-white whitespace-nowrap"
           >
             <span>CC MAP ({mappingList.length})</span>
@@ -127,6 +132,8 @@ export const MidiLearnBar: React.FC = () => {
           <button
             type="button"
             onClick={() => midi.setMidiLearnActive(false)}
+            data-tip-title="Exit Hardware MIDI Learn"
+            data-tip="Finish mapping your physical MIDI controller and return to normal knob control."
             className="flex items-center gap-1 rounded-[2px] border border-[#5ec9e6]/50 bg-[#14242d] px-2 py-1 font-mono text-[10px] font-semibold text-[#d6f2fa] transition-colors hover:bg-[#1c323e] whitespace-nowrap"
           >
             <X className="h-3 w-3" />
@@ -154,6 +161,8 @@ export const MidiLearnBar: React.FC = () => {
               <button
                 type="button"
                 onClick={midi.clearAllMappings}
+                data-tip-title="Clear All Hardware MIDI Maps"
+                data-tip="Remove every hardware MIDI CC mapping on LFO Lens."
                 className="flex items-center gap-1 rounded-[2px] border border-[#6e3a32] bg-[#241614] px-2 py-0.5 font-mono text-[10px] text-[#efb4a8] hover:bg-[#331d1a]"
               >
                 <Trash2 className="h-2.5 w-2.5" />
@@ -182,7 +191,8 @@ export const MidiLearnBar: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => midi.removeMapping(m.controlId)}
-                    title={`Unlink CC ${m.cc} from ${m.label}`}
+                    data-tip-title="Unlink Hardware CC"
+                    data-tip={`Remove CC ${m.cc} from ${m.label}.`}
                     className="shrink-0 rounded-[2px] border border-[#3a4f5c] px-1.5 py-0.5 text-[9px] text-[#9ec0ce] hover:border-[#efb4a8] hover:text-[#efb4a8]"
                   >
                     UNLINK

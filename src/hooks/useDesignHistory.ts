@@ -1,26 +1,15 @@
 import { useCallback, useReducer } from 'react';
-import type { CrossModRouting, FilterMode, LfoSlot, PlayPattern } from '../types/plugin';
-import { cloneLfoSlot, pointsEqual } from '../utils/lfo';
-
-export interface PluginStateSlice {
-  id: string;
-  installed: boolean;
-  bypassed: boolean;
-}
+import type { CrossModRouting, LfoSlot, PlayPattern } from '../types/plugin';
+import { pointsEqual } from '../utils/lfo';
 
 export interface DesignSnapshot {
   lfos: LfoSlot[];
   crossMod: CrossModRouting;
   params: Record<string, number>;
-  pluginStates: PluginStateSlice[];
   bpm: number;
-  filterMode: FilterMode;
   pattern: PlayPattern;
-  masterVolume: number;
-  wetDryMix: number;
   modDepthMultiplier: number;
   lfoLensBypassed: boolean;
-  activePresetId: string;
 }
 
 export interface HistoryEntry {
@@ -50,27 +39,14 @@ interface HistoryState {
 const MAX_HISTORY_STEPS = 60;
 const COALESCE_WINDOW_MS = 650;
 
-export function cloneSnapshot(s: DesignSnapshot): DesignSnapshot {
-  return {
-    ...s,
-    crossMod: { ...s.crossMod },
-    params: { ...s.params },
-    pluginStates: s.pluginStates.map((p) => ({ ...p })),
-    lfos: s.lfos.map(cloneLfoSlot),
-  };
-}
-
+/** Deeply compares two immutable DesignSnapshots while short-circuiting on shared references. */
 function snapshotsEqual(a: DesignSnapshot, b: DesignSnapshot): boolean {
   if (a === b) return true;
   if (
     a.bpm !== b.bpm ||
-    a.filterMode !== b.filterMode ||
     a.pattern !== b.pattern ||
-    a.masterVolume !== b.masterVolume ||
-    a.wetDryMix !== b.wetDryMix ||
     a.modDepthMultiplier !== b.modDepthMultiplier ||
-    a.lfoLensBypassed !== b.lfoLensBypassed ||
-    a.activePresetId !== b.activePresetId
+    a.lfoLensBypassed !== b.lfoLensBypassed
   ) {
     return false;
   }
@@ -98,18 +74,6 @@ function snapshotsEqual(a: DesignSnapshot, b: DesignSnapshot): boolean {
     }
   }
 
-  if (a.pluginStates !== b.pluginStates) {
-    if (a.pluginStates.length !== b.pluginStates.length) return false;
-    for (let i = 0; i < a.pluginStates.length; i++) {
-      const pa = a.pluginStates[i];
-      const pb = b.pluginStates[i];
-      if (pa === pb) continue;
-      if (pa.id !== pb.id || pa.installed !== pb.installed || pa.bypassed !== pb.bypassed) {
-        return false;
-      }
-    }
-  }
-
   if (a.lfos !== b.lfos) {
     if (a.lfos.length !== b.lfos.length) return false;
     for (let i = 0; i < a.lfos.length; i++) {
@@ -131,7 +95,6 @@ function snapshotsEqual(a: DesignSnapshot, b: DesignSnapshot): boolean {
         la.delay !== lb.delay ||
         la.rise !== lb.rise ||
         la.envRetrig !== lb.envRetrig ||
-        la.internalFunction !== lb.internalFunction ||
         la.targetParamId !== lb.targetParamId ||
         la.morph !== lb.morph ||
         la.quantize !== lb.quantize ||
@@ -185,10 +148,6 @@ type HistoryAction =
       label: string;
     }
   | {
-      type: 'LIVE_UPDATE';
-      updater: (prev: DesignSnapshot) => DesignSnapshot;
-    }
-  | {
       type: 'END_GESTURE';
     }
   | {
@@ -219,15 +178,6 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
           label: action.label,
         },
         lastCoalesce: null,
-      };
-    }
-
-    case 'LIVE_UPDATE': {
-      const nextPresent = action.updater(state.present);
-      if (nextPresent === state.present) return state;
-      return {
-        ...state,
-        present: nextPresent,
       };
     }
 
@@ -362,6 +312,7 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
 
 let noticeCounter = 1;
 
+/** Manages a 60-step structurally-shared undo/redo stack for all LFO and modulation edits. */
 export function useDesignHistory(createInitial: () => DesignSnapshot) {
   const [state, dispatch] = useReducer(
     historyReducer,
@@ -397,10 +348,6 @@ export function useDesignHistory(createInitial: () => DesignSnapshot) {
     dispatch({ type: 'BEGIN_GESTURE', label });
   }, []);
 
-  const updateLive = useCallback((updater: (prev: DesignSnapshot) => DesignSnapshot) => {
-    dispatch({ type: 'LIVE_UPDATE', updater });
-  }, []);
-
   const endGesture = useCallback(() => {
     dispatch({ type: 'END_GESTURE' });
   }, []);
@@ -422,14 +369,11 @@ export function useDesignHistory(createInitial: () => DesignSnapshot) {
     snapshot: state.present,
     canUndo,
     canRedo,
-    undoCount: state.past.length,
-    redoCount: state.future.length,
     nextUndoLabel,
     nextRedoLabel,
     lastActionNotice: state.lastActionNotice,
     commit,
     beginGesture,
-    updateLive,
     endGesture,
     undo,
     redo,

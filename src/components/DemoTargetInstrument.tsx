@@ -130,6 +130,8 @@ export const DemoTargetInstrument: React.FC<DemoTargetInstrumentProps> = ({
             <button
               type="button"
               onClick={handleTogglePlay}
+              data-tip-title="Audition Demo Synth"
+              data-tip="Plays a built-in test synth in this browser preview so you can hear your LFO modulation in real time."
               className={`flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                 isPlaying
                   ? 'border-[#6BD4A8]/70 bg-[#152b23] text-[#c4f7e1]'
@@ -144,7 +146,11 @@ export const DemoTargetInstrument: React.FC<DemoTargetInstrumentProps> = ({
               <span>{isPlaying ? 'STOP SYNTH' : 'AUDITION SYNTH'}</span>
             </button>
 
-            <div className="flex items-center rounded-[3px] border border-[#2d3340] bg-[#0c0e13] p-0.5">
+            <div
+              className="flex items-center rounded-[3px] border border-[#2d3340] bg-[#0c0e13] p-0.5"
+              data-tip-title="Demo Synth Pattern"
+              data-tip="Switch the preview synth between sustained chords, an arpeggio, or a continuous drone."
+            >
               {(['chords', 'arp', 'drone'] as const).map((pat) => (
                 <button
                   key={pat}
@@ -202,6 +208,8 @@ export const DemoTargetInstrument: React.FC<DemoTargetInstrumentProps> = ({
                   }}
                   onGestureStart={() => onBeginGesture(`Demo Synth: ${ctrl.label}`)}
                   onGestureEnd={onEndGesture}
+                  tooltipTitle={`Demo Synth · ${ctrl.label}`}
+                  tooltip="Drag vertically to set this demo synth knob's base position. Turn it while DETECT is active below to send its CC number."
                 />
 
                 {/* Per-knob MIDI Learn / Learned CC badge */}
@@ -209,10 +217,11 @@ export const DemoTargetInstrument: React.FC<DemoTargetInstrumentProps> = ({
                   <button
                     type="button"
                     onClick={() => onArmLearn(isArmed ? null : ctrl.paramId)}
-                    title={
+                    data-tip-title={`Synth MIDI Learn · ${ctrl.label}`}
+                    data-tip={
                       isArmed
-                        ? 'Waiting for MIDI CC pulse from LFO Lens below — click to cancel'
-                        : `Arm MIDI Learn on ${ctrl.label}, then click PULSE on a Strip Parameter Target below`
+                        ? 'Listening now — click PULSE on any Strip Parameter Target below to link it to this knob. Click here again to cancel.'
+                        : `Click LEARN here first, then click PULSE on a Strip Parameter Target below to link an LFO to ${ctrl.label}.`
                     }
                     className={`flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[8.5px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                       isArmed
@@ -236,7 +245,8 @@ export const DemoTargetInstrument: React.FC<DemoTargetInstrumentProps> = ({
                     <button
                       type="button"
                       onClick={() => onClearMapping(ctrl.paramId)}
-                      title={`Unlink CC ${mapping.cc} from ${ctrl.label}`}
+                      data-tip-title="Unlink MIDI CC"
+                      data-tip={`Disconnects CC ${mapping.cc} from ${ctrl.label}.`}
                       className="rounded-[2px] border border-[#323846] bg-[#0d1016] p-0.5 text-[#858e9e] hover:border-[#6e7788] hover:text-white"
                     >
                       <X className="h-2.5 w-2.5" />

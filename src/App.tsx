@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cable, Radio, X } from 'lucide-react';
+import { Cable, Check, Radio, X } from 'lucide-react';
 import type {
   CrossModRouting,
   DragModState,
@@ -18,8 +18,6 @@ import {
   clearDynamicHostedParams,
   createDefaultParams,
   createInitialLfos,
-  FACTORY_PRESETS,
-  inferInternalFunctionFromParam,
   registerDynamicHostedParams,
 } from './data/stripPlugins';
 import { audioEngine } from './engine/AudioEngine';
@@ -29,6 +27,7 @@ import {
   useMidiActivity,
   useMidiLearn,
 } from './context/MidiLearnContext';
+import { TooltipProvider, useTooltips } from './context/TooltipContext';
 import { normToFreeRateHz, normToSyncDivision } from './utils/lfo';
 import { clamp } from './utils/math';
 import {
@@ -85,7 +84,7 @@ function loadSavedStripCcTargets(): StripCcTarget[] {
  * falling back to clean unassigned MIDI FX defaults on first load.
  */
 function loadSavedLfos(initialCcTargets: StripCcTarget[]): LfoSlot[] {
-  const defaults = createInitialLfos(true);
+  const defaults = createInitialLfos();
   const validExternalIds = new Set(
     initialCcTargets.filter((t) => t.kind === 'external').map((t) => t.id)
   );
@@ -131,7 +130,6 @@ function loadSavedLfos(initialCcTargets: StripCcTarget[]): LfoSlot[] {
         delay: typeof saved.delay === 'number' ? clamp(saved.delay, 0, 1) : base.delay,
         rise: typeof saved.rise === 'number' ? clamp(saved.rise, 0, 1) : base.rise,
         envRetrig: typeof saved.envRetrig === 'boolean' ? saved.envRetrig : base.envRetrig,
-        internalFunction: 'none',
         targetParamId,
         customNodes:
           Array.isArray(saved.customNodes) && saved.customNodes.length >= 2
@@ -207,7 +205,8 @@ const MidiLearnHeaderButton: React.FC = () => {
         type="button"
         aria-pressed={midi.midiLearnActive}
         onClick={midi.toggleMidiLearn}
-        title="Global MIDI Learn — click any knob or dial on LFO Lens, then move a physical MIDI controller CC to link"
+        data-tip-title="Hardware MIDI Controller Learn"
+        data-tip="Maps a physical USB/MIDI controller knob to control LFO Lens's own knobs (like Rate or Depth). Click this, click any knob on LFO Lens, then turn your controller."
         className={`flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-semibold tracking-wide transition-colors whitespace-nowrap ${
           midi.midiLearnActive
             ? 'bg-[#10242e] text-[#8ee3f8]'
@@ -235,7 +234,8 @@ const MidiLearnHeaderButton: React.FC = () => {
         role="status"
         aria-live="off"
         aria-label={activityFlash ? 'MIDI CC activity detected' : 'MIDI activity idle'}
-        title={activityTooltip}
+        data-tip-title="MIDI IN Activity"
+        data-tip={activityTooltip}
         className="flex items-center gap-1.5 border-l border-white/10 bg-[#101318] px-2 py-1.5 select-none"
       >
         <span
@@ -270,13 +270,46 @@ const MidiLearnHeaderButton: React.FC = () => {
   );
 };
 
+/** Compact brushed-steel header checkbox with high-contrast custom tick box for toggling tooltips. */
+const TooltipsHeaderCheckbox: React.FC = () => {
+  const { tooltipsEnabled, setTooltipsEnabled } = useTooltips();
+
+  return (
+    <label
+      data-tip-title="Tooltips"
+      data-tip="Show plain-English explanations when hovering over buttons, knobs, and controls."
+      className={`steel-cutout flex cursor-pointer items-center gap-2 rounded-[3px] border px-2.5 py-1.5 font-mono text-[10.5px] font-semibold tracking-wide transition-colors select-none whitespace-nowrap ${
+        tooltipsEnabled
+          ? 'border-amber-400/70 bg-[#211b12] text-[#fce7bc] hover:bg-[#2a2216]'
+          : 'border-[#12161d]/70 bg-[#181b21] text-[#8f98a6] hover:bg-[#232731] hover:text-[#cfd6e2]'
+      }`}
+    >
+      <input
+        type="checkbox"
+        checked={tooltipsEnabled}
+        onChange={(e) => setTooltipsEnabled(e.target.checked)}
+        className="sr-only"
+      />
+      <span
+        aria-hidden="true"
+        className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] border transition-colors ${
+          tooltipsEnabled
+            ? 'border-amber-300 bg-amber-400 text-[#0d1015] shadow-[0_0_7px_rgba(245,158,11,0.55)]'
+            : 'border-[#5a6373] bg-[#0b0d11] text-transparent'
+        }`}
+      >
+        <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+      </span>
+      <span>TOOLTIPS</span>
+    </label>
+  );
+};
+
 /** Builds the initial undo-history snapshot using identical MIDI FX defaults in preview and DAW. */
 function createInitialSnapshot(initialCcTargets: StripCcTarget[]): DesignSnapshot {
   const baseParams = createDefaultParams();
   for (const t of initialCcTargets) {
-    if (t.kind === 'external') {
-      baseParams[t.id] = clamp(t.defaultValue, 0, 1);
-    }
+    baseParams[t.id] = clamp(t.defaultValue, 0, 1);
   }
 
   return {
@@ -290,15 +323,10 @@ function createInitialSnapshot(initialCcTargets: StripCcTarget[]): DesignSnapsho
       depthAmount: 0.45,
     },
     params: baseParams,
-    pluginStates: [],
     bpm: 108,
-    filterMode: 'lowpass',
     pattern: 'chords',
-    masterVolume: 0.78,
-    wetDryMix: 1.0,
     modDepthMultiplier: 1.0,
     lfoLensBypassed: false,
-    activePresetId: FACTORY_PRESETS[0].id,
   };
 }
 
@@ -330,10 +358,7 @@ export default function App() {
     crossMod,
     params,
     bpm,
-    filterMode,
     pattern,
-    masterVolume,
-    wetDryMix,
     modDepthMultiplier,
     lfoLensBypassed,
   } = snapshot;
@@ -476,20 +501,8 @@ export default function App() {
   }, [effectiveBpm]);
 
   useEffect(() => {
-    audioEngine.setFilterMode(filterMode);
-  }, [filterMode]);
-
-  useEffect(() => {
     audioEngine.setPattern(pattern);
   }, [pattern]);
-
-  useEffect(() => {
-    audioEngine.setMasterVolume(masterVolume);
-  }, [masterVolume]);
-
-  useEffect(() => {
-    audioEngine.setWetDryMix(wetDryMix);
-  }, [wetDryMix]);
 
   useEffect(() => {
     audioEngine.setModDepthMultiplier(modDepthMultiplier);
@@ -575,9 +588,7 @@ export default function App() {
       commit('Remove Strip Parameter Target', (prev) => ({
         ...prev,
         lfos: prev.lfos.map((slot) =>
-          slot.targetParamId === targetId
-            ? { ...slot, targetParamId: null, internalFunction: 'none' }
-            : slot
+          slot.targetParamId === targetId ? { ...slot, targetParamId: null } : slot
         ),
       }));
     },
@@ -604,7 +615,6 @@ export default function App() {
         showNotice(`Use a different LFO channel to automate LFO 0${lfoId} modulation controls`);
         return;
       }
-      const inferredFn = inferInternalFunctionFromParam(paramId);
       const meta = ALL_PARAMS_MAP[paramId];
       const historyLabel =
         lfoId === null
@@ -617,7 +627,6 @@ export default function App() {
           if (slot.id === lfoId) {
             return {
               ...slot,
-              internalFunction: inferredFn,
               targetParamId: paramId,
               enabled: true,
               depth: Math.abs(slot.depth) < 0.08 ? 0.5 : slot.depth,
@@ -628,10 +637,6 @@ export default function App() {
             return {
               ...slot,
               targetParamId: null,
-              internalFunction:
-                inferInternalFunctionFromParam(slot.targetParamId) !== 'none'
-                  ? 'none'
-                  : slot.internalFunction,
             };
           }
           return slot;
@@ -820,9 +825,7 @@ export default function App() {
       commit(label, (prev) => ({
         ...prev,
         lfos: prev.lfos.map((slot) =>
-          slot.id === lfoId
-            ? { ...slot, targetParamId: null, internalFunction: 'none' }
-            : slot
+          slot.id === lfoId ? { ...slot, targetParamId: null } : slot
         ),
       }));
     },
@@ -861,26 +864,6 @@ export default function App() {
           'MIDI: Global Mod Depth',
           (prev) => ({ ...prev, modDepthMultiplier: mult }),
           'midi:global.modDepth'
-        );
-        return;
-      }
-
-      if (controlId === 'global.wetDry') {
-        const val = Number(clamped.toFixed(3));
-        commit(
-          'MIDI: Wet / Dry Mix',
-          (prev) => ({ ...prev, wetDryMix: val }),
-          'midi:global.wetDry'
-        );
-        return;
-      }
-
-      if (controlId === 'global.output') {
-        const val = Number(clamped.toFixed(3));
-        commit(
-          'MIDI: Stereo Output',
-          (prev) => ({ ...prev, masterVolume: val }),
-          'midi:global.output'
         );
         return;
       }
@@ -1072,11 +1055,12 @@ export default function App() {
   }, [learnLfoId]);
 
   return (
-    <MidiLearnProvider
-      onApplyMidiValue={handleApplyMidiControlValue}
-      onNotice={showNotice}
-      onEnterMidiLearn={() => setLearnLfoId(null)}
-    >
+    <TooltipProvider>
+      <MidiLearnProvider
+        onApplyMidiValue={handleApplyMidiControlValue}
+        onNotice={showNotice}
+        onEnterMidiLearn={() => setLearnLfoId(null)}
+      >
       <div
         className={
           isNativeHost
@@ -1131,8 +1115,9 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Top-Right MIDI Learn & MIDI IN Activity Lamp */}
-                <div className="flex items-center shrink-0">
+                {/* Top-Right Tooltips Toggle, MIDI Learn & MIDI IN Activity Lamp */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <TooltipsHeaderCheckbox />
                   <MidiLearnHeaderButton />
                 </div>
               </header>
@@ -1230,5 +1215,6 @@ export default function App() {
         <DragCableOverlay dragState={dragState} />
       </div>
     </MidiLearnProvider>
+    </TooltipProvider>
   );
 }

@@ -623,7 +623,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                       key={opt.id}
                       type="button"
                       aria-pressed={isActive}
-                      title={opt.title}
+                      data-tip-title={`Direction · ${opt.label}`}
+                      data-tip={opt.title}
                       onClick={() =>
                         onUpdateLfo(
                           selected.id,
@@ -654,7 +655,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                     `LFO 0${selected.id} Delay/Rise Retrig`
                   )
                 }
-                title="Retrigger Delay & Rise fade-in on new notes or triggers"
+                data-tip-title={selected.envRetrig ? 'Retrigger: ON' : 'Retrigger: FREE'}
+                data-tip="When RETRIG is on, Delay and Rise restart on every new note or chord. In FREE mode, the LFO keeps running continuously."
                 className={`rounded-[2px] border px-2 py-0.5 font-mono text-[9.5px] transition-colors whitespace-nowrap ${
                   selected.envRetrig
                     ? 'border-[#aeb6c2]/70 bg-[#252932] text-[#eceff4]'
@@ -667,7 +669,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => audioEngine.triggerLfoEnvelope(selected.id)}
-                title={`Manually trigger LFO 0${selected.id} Delay & Rise ramp`}
+                data-tip-title="Manual Trigger (TRIG)"
+                data-tip={`Restarts LFO 0${selected.id}'s cycle and replays its Delay & Rise fade-in right now so you can test the timing.`}
                 className="flex items-center gap-1 rounded-[2px] border border-[#444b58] bg-[#1a1d24] px-2 py-0.5 font-mono text-[9.5px] text-[#d8dce3] hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
               >
                 <Zap className="h-2.5 w-2.5 text-amber-400" />
@@ -683,6 +686,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                     `LFO 0${selected.id} ${selected.syncMode ? 'Free Hz' : 'DAW Sync'}`
                   )
                 }
+                data-tip-title={selected.syncMode ? 'DAW Tempo Sync' : 'Free Rate (Hz)'}
+                data-tip="Switch between musical note divisions locked to your DAW tempo (1/4, 1/8, etc.) or free-running Hz speed."
                 className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors whitespace-nowrap ${
                   selected.syncMode
                     ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
@@ -701,6 +706,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                     `LFO 0${selected.id} Polarity`
                   )
                 }
+                data-tip-title={selected.bipolar ? 'Bipolar (±)' : 'Unipolar (+)'}
+                data-tip="Bipolar swings both above and below the target knob's position. Unipolar only pushes in one direction from the knob's position."
                 className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors whitespace-nowrap ${
                   selected.bipolar
                     ? 'border-[#aeb6c2]/70 bg-[#252932] text-[#eceff4]'
@@ -714,7 +721,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 type="button"
                 aria-expanded={morphOpen}
                 onClick={handleToggleMorphOpen}
-                title={morphOpen ? 'Close Shape Morph Controls' : 'Open Shape Morph (A ↔ B) Controls'}
+                data-tip-title="Shape Morph (A ↔ B)"
+                data-tip="Blend smoothly between two different waveforms (Shape A and Shape B) on this LFO channel."
                 className={`flex items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition-all duration-200 active:scale-[0.97] whitespace-nowrap ${
                   morphOpen
                     ? 'border-[#d8e3ef]/80 bg-[#252a34] text-[#f3f5f8] shadow-[0_0_8px_rgba(216,227,239,0.16)]'
@@ -739,11 +747,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 type="button"
                 aria-expanded={xfadeOpen}
                 onClick={() => setXfadeOpen((prev) => !prev)}
-                title={
-                  xfadeOpen
-                    ? 'Close Channel Crossfade Controls'
-                    : 'Open Channel Crossfade (Blend two LFO channels)'
-                }
+                data-tip-title="Channel Crossfade (XFADE)"
+                data-tip="Mix another LFO channel's live output into this LFO to create evolving, polyrhythmic compound shapes."
                 className={`flex items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition-all duration-200 active:scale-[0.97] whitespace-nowrap ${
                   xfadeOpen
                     ? 'border-[#8BB8D6]/85 bg-[#1b2733] text-[#e6f3fc] shadow-[0_0_8px_rgba(139,184,214,0.2)]'
@@ -772,11 +777,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 type="button"
                 aria-expanded={seqOpen}
                 onClick={() => setSeqOpen((prev) => !prev)}
-                title={
-                  seqOpen
-                    ? 'Close 16-Step Waveform Sequencer'
-                    : 'Open 16-Step Waveform Sequencer (chain waveform shapes with per-step duration & morph)'
-                }
+                data-tip-title="Waveform Step Sequencer (SEQ)"
+                data-tip="Chain up to 16 different LFO shapes in a looping sequence, with custom step lengths and morph transitions."
                 className={`flex items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition-all duration-200 active:scale-[0.97] whitespace-nowrap ${
                   seqOpen
                     ? 'border-[#6BD4A8]/85 bg-[#182924] text-[#dffaf0] shadow-[0_0_8px_rgba(107,212,168,0.2)]'
@@ -801,11 +803,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 type="button"
                 aria-expanded={xmodOpen}
                 onClick={() => setXmodOpen((prev) => !prev)}
-                title={
-                  xmodOpen
-                    ? 'Close Cross-Modulation (FM / AM) Routing'
-                    : 'Open Cross-Modulation (route LFO 1 to modulate LFO 2 Rate or Depth)'
-                }
+                data-tip-title="Cross-Modulation (XMOD)"
+                data-tip="Use one LFO to modulate another LFO's speed (FM Rate) or strength (AM Depth) for speeding-up/slowing-down wobbles and swells."
                 className={`flex items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition-all duration-200 active:scale-[0.97] whitespace-nowrap ${
                   xmodOpen
                     ? 'border-[#E07A5F]/85 bg-[#2a1b17] text-[#ffe1d7] shadow-[0_0_8px_rgba(224,122,95,0.2)]'
@@ -842,6 +841,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 onBeginGesture(`LFO 0${selected.id} ${selected.syncMode ? 'DAW Division' : 'Rate'}`)
               }
               onGestureEnd={onEndGesture}
+              tooltipTitle={selected.syncMode ? 'DAW Division' : 'LFO Rate'}
+              tooltip="Controls how fast this LFO cycles — either in musical beats synced to your DAW or in free Hz. Double-click to reset."
             />
             <RotaryKnob
               midiId={`lfo.${selected.id}.depth`}
@@ -862,6 +863,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Depth`)}
               onGestureEnd={onEndGesture}
+              tooltipTitle="Modulation Depth (±100%)"
+              tooltip="Sets how far this LFO pushes its target knob. Negative values invert the waveform upside down."
             />
             <RotaryKnob
               midiId={`lfo.${selected.id}.phase`}
@@ -881,6 +884,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Phase`)}
               onGestureEnd={onEndGesture}
+              tooltipTitle="Phase Offset (0°–360°)"
+              tooltip="Shifts the starting point of the LFO waveform horizontally across the cycle."
             />
             <RotaryKnob
               midiId={`lfo.${selected.id}.smooth`}
@@ -900,6 +905,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Smooth`)}
               onGestureEnd={onEndGesture}
+              tooltipTitle="Smoothing / Slew"
+              tooltip="Rounds off sharp corners and sudden jumps (great for softening Square or Sample & Hold steps)."
             />
             <RotaryKnob
               midiId={`lfo.${selected.id}.delay`}
@@ -919,6 +926,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Delay`)}
               onGestureEnd={onEndGesture}
+              tooltipTitle="Delay (0 ms – 4 s)"
+              tooltip="Waits this long after a note or trigger before the LFO modulation begins."
             />
             <RotaryKnob
               midiId={`lfo.${selected.id}.rise`}
@@ -938,6 +947,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onGestureStart={() => onBeginGesture(`LFO 0${selected.id} Rise`)}
               onGestureEnd={onEndGesture}
+              tooltipTitle="Rise (0 ms – 4 s)"
+              tooltip="Gradually fades the LFO depth in from 0% to full strength after the Delay finishes."
             />
           </div>
 
@@ -1059,12 +1070,7 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
         {lfos.map((lfo) => {
           const active = lfo.id === selectedLfoId;
           const target = lfo.targetParamId ? ALL_PARAMS_MAP[lfo.targetParamId] : null;
-          const baseTag =
-            lfo.internalFunction !== 'none'
-              ? lfo.internalFunction.toUpperCase()
-              : target
-                ? target.shortName
-                : 'Empty';
+          const baseTag = target ? target.shortName : 'Empty';
           const withXfadeTag =
             lfo.crossfadeSourceId !== null &&
             lfo.crossfadeSourceId !== lfo.id &&
@@ -1128,6 +1134,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onSelectLfo(lfo.id)}
+                  data-tip-title={`Select LFO 0${lfo.id}`}
+                  data-tip={`Switch the waveform editor and LFO Controls above to edit LFO 0${lfo.id}. Each of the 6 LFOs stores its own independent settings.`}
                   className="flex w-full flex-col items-start px-2.5 pt-2 pb-1.5 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400/80"
                 >
                   <div className="flex w-full items-center justify-between gap-1">
@@ -1168,7 +1176,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                         `${lfo.humanize ? 'Disable' : 'Enable'} LFO 0${lfo.id} Humanize`
                       );
                     }}
-                    title={`Toggle analog Humanize jitter on LFO 0${lfo.id} rate and depth`}
+                    data-tip-title={`Humanize (HUM) · LFO 0${lfo.id}`}
+                    data-tip="Adds subtle analog drift to this LFO's speed and depth so it feels organic rather than robotic."
                     className={`flex items-center justify-center gap-1 border-r border-white/[0.06] px-1.5 py-1 font-mono text-[8.5px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                       lfo.humanize
                         ? 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/20'
@@ -1189,7 +1198,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                         `${lfo.phaseLock ? 'Disable' : 'Enable'} LFO 0${lfo.id} Phase Lock`
                       );
                     }}
-                    title={`Toggle Phase Lock on LFO 0${lfo.id} — aligns LFO phase strictly to DAW transport`}
+                    data-tip-title={`Phase Lock (LOCK) · LFO 0${lfo.id}`}
+                    data-tip="Locks this LFO's position to the beat grid so it plays back in the exact same spot every time you hit play."
                     className={`flex items-center justify-center gap-1 px-1.5 py-1 font-mono text-[8.5px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                       lfo.phaseLock
                         ? 'bg-[#8BB8D6]/14 text-[#cfe6f5] hover:bg-[#8BB8D6]/20'
@@ -1213,8 +1223,9 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                       e.stopPropagation();
                       handleRandomiseLfo(lfo);
                     }}
-                    title={`Randomise LFO 0${lfo.id} with a new seeded musical waveform${
-                      lfo.randomSeed !== undefined ? ` (last seed #${lfo.randomSeed})` : ''
+                    data-tip-title={`Randomise (RND) · LFO 0${lfo.id}`}
+                    data-tip={`Generates a fresh musical waveform shape for LFO 0${lfo.id}.${
+                      lfo.randomSeed !== undefined ? ` (Last seed #${lfo.randomSeed})` : ''
                     }`}
                     className="flex items-center justify-center gap-0.5 border-r border-white/[0.06] px-1 py-1 font-mono text-[8.5px] font-semibold text-[#9aa2b0] transition-colors hover:bg-[#1b2029] hover:text-[#f3f5f8] whitespace-nowrap"
                   >
@@ -1228,7 +1239,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                       e.stopPropagation();
                       handleCopyLfo(lfo);
                     }}
-                    title={`Copy all waveform, envelope, morph, and sequencer settings from LFO 0${lfo.id}`}
+                    data-tip-title={`Copy (CPY) · LFO 0${lfo.id}`}
+                    data-tip={`Copies LFO 0${lfo.id}'s waveform, rate, depth, direction, Delay/Rise, morph, and sequencer settings so you can paste them into another LFO.`}
                     className={`flex items-center justify-center gap-0.5 border-r border-white/[0.06] px-1 py-1 font-mono text-[8.5px] font-semibold transition-colors whitespace-nowrap ${
                       copiedLfo?.sourceId === lfo.id
                         ? 'bg-[#222833] text-[#f3f5f8]'
@@ -1250,10 +1262,11 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                       e.stopPropagation();
                       handlePasteLfo(lfo);
                     }}
-                    title={
+                    data-tip-title={`Paste (PST) · LFO 0${lfo.id}`}
+                    data-tip={
                       copiedLfo
-                        ? `Paste settings from LFO 0${copiedLfo.sourceId} into LFO 0${lfo.id}`
-                        : 'Copy an LFO slot first to enable Paste'
+                        ? `Pastes all copied settings from LFO 0${copiedLfo.sourceId} into LFO 0${lfo.id}.`
+                        : 'Click CPY on any LFO first to copy its settings, then click PST here to paste.'
                     }
                     className={`flex items-center justify-center gap-0.5 px-1 py-1 font-mono text-[8.5px] font-semibold transition-colors whitespace-nowrap ${
                       copiedLfo
@@ -1298,6 +1311,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                 `${selected.enabled ? 'Disable' : 'Enable'} LFO 0${selected.id}`
               )
             }
+            data-tip-title={`LFO 0${selected.id} Power`}
+            data-tip="Turns this LFO channel on or off without losing its settings or parameter assignment."
             className={`flex items-center gap-2 rounded-[3px] border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition-colors whitespace-nowrap ${
               selected.enabled
                 ? 'border-[#969fae]/70 bg-[#232730] text-[#f3f5f8]'
@@ -1323,7 +1338,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               e.stopPropagation();
               onStartDragMod(selected, e);
             }}
-            title={`Drag LFO 0${selected.id} onto any strip knob to modulate`}
+            data-tip-title="Drag to Modulate"
+            data-tip={`Drag a patch cable from here onto any Strip Parameter knob below (or another LFO's Morph/XFade knob) to assign LFO 0${selected.id}.`}
             className={`brushed-silver flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-bold tracking-wider text-[#14161a] transition-transform active:scale-95 whitespace-nowrap cursor-grab active:cursor-grabbing ${
               isDragging ? 'ring-2 ring-amber-400' : ''
             }`}
@@ -1340,6 +1356,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               }
               onToggleLearn(selected.id);
             }}
+            data-tip-title="Assign Target (LEARN)"
+            data-tip={`Quick way to point LFO 0${selected.id} at a Strip Parameter knob below: click LEARN, then click the target knob. (You can also just pick LFO 0${selected.id} from that parameter's dropdown.)`}
             className={`flex items-center gap-1.5 rounded-[3px] border px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wide transition-colors whitespace-nowrap ${
               isLearning
                 ? 'border-amber-400 bg-amber-500/20 text-amber-200'
@@ -1354,7 +1372,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => onClearModulation(selected.id)}
-              title="Unassign current modulation target"
+              data-tip-title="Unlink Target"
+              data-tip={`Disconnects LFO 0${selected.id} from ${targetMeta.shortName}.`}
               className="flex items-center gap-1 rounded-[3px] border border-[#323742] bg-[#0f1115] px-2 py-1.5 font-mono text-[10px] text-[#969da8] hover:border-[#68707d] hover:text-white whitespace-nowrap"
             >
               <X className="h-3 w-3" />
@@ -1365,7 +1384,11 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
 
         {/* Global Mod Depth & Undo / Redo History Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 rounded-[3px] border border-[#2d323b] bg-[#0e1014] px-2 py-1">
+          <div
+            className="flex items-center gap-2 rounded-[3px] border border-[#2d323b] bg-[#0e1014] px-2 py-1"
+            data-tip-title="Global Mod Depth (0%–200%)"
+            data-tip="Master intensity dial that scales all 6 LFOs proportionally at once. Click the percentage to reset to 100%."
+          >
             <span className="font-mono text-[9.5px] font-semibold tracking-wider text-[#8d95a3] whitespace-nowrap">
               MOD DEPTH
             </span>
@@ -1388,7 +1411,6 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => onModDepthMultiplierChange(1.0)}
-              title="Click to reset Global Mod Depth to 100%"
               className="w-9 text-right font-mono text-[10px] font-semibold tabular-nums text-[#e6e9ef] hover:text-amber-300"
             >
               {Math.round(modDepthMultiplier * 100)}%
@@ -1405,10 +1427,11 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               onClick={onUndo}
               disabled={!canUndo}
               aria-label={nextUndoLabel ? `Undo: ${nextUndoLabel}` : 'Undo'}
-              title={
+              data-tip-title="Undo (⌘Z / Ctrl+Z)"
+              data-tip={
                 nextUndoLabel
-                  ? `Undo: ${nextUndoLabel} (⌘Z / Ctrl+Z)`
-                  : 'Nothing to undo (⌘Z / Ctrl+Z)'
+                  ? `Undo last change: ${nextUndoLabel}.`
+                  : 'Reverts your most recent waveform or knob edit.'
               }
               className="flex items-center gap-1 border-r border-white/10 px-2 py-1 font-mono text-[9.5px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
             >
@@ -1420,10 +1443,11 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
               onClick={onRedo}
               disabled={!canRedo}
               aria-label={nextRedoLabel ? `Redo: ${nextRedoLabel}` : 'Redo'}
-              title={
+              data-tip-title="Redo (⇧⌘Z / Ctrl+Y)"
+              data-tip={
                 nextRedoLabel
-                  ? `Redo: ${nextRedoLabel} (⇧⌘Z / Ctrl+Y)`
-                  : 'Nothing to redo (⇧⌘Z / Ctrl+Y)'
+                  ? `Redo change: ${nextRedoLabel}.`
+                  : 'Re-applies an undone edit.'
               }
               className="flex items-center gap-1 px-2 py-1 font-mono text-[9.5px] font-semibold text-[#d8dce3] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
             >
@@ -1464,7 +1488,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                     `${selected.quantize ? 'Disable' : 'Enable'} LFO 0${selected.id} Quantize`
                   )
                 }
-                title="Snap LFO shape output into discrete rhythmic sample-and-hold steps"
+                data-tip-title="Quantize (Stepped Output)"
+                data-tip="Turns smooth curves into crisp rhythmic staircase steps (sample-and-hold) locked to 4, 8, 12, or 16 steps per cycle."
                 className={`rounded-[2px] border px-2 py-0.5 font-mono text-[9px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                   selected.quantize
                     ? 'border-[#6BD4A8]/70 bg-[#6BD4A8]/15 text-[#c7f5e1]'
@@ -1493,7 +1518,8 @@ export const LfoWorkspace: React.FC<LfoWorkspaceProps> = ({
                             `LFO 0${selected.id} Quantize ${steps} Steps`
                           )
                         }
-                        title={`${steps} discrete steps per LFO cycle`}
+                        data-tip-title={`${steps} Quantize Steps`}
+                        data-tip={`Divides one LFO cycle into ${steps} discrete stepped holds.`}
                         className={`rounded-[1px] px-1.5 py-0.5 font-mono text-[9px] font-semibold tabular-nums transition-colors whitespace-nowrap ${
                           isActiveSteps
                             ? 'bg-[#6BD4A8]/25 text-[#e2fbf0]'

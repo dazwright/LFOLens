@@ -35,16 +35,16 @@ private:
 
     static juce::var createHostInfoVar();
     static juce::WebBrowserComponent::Options createWebViewOptions (LFOLensAudioProcessorEditor& editor);
-    static std::unordered_map<std::string, EmbeddedAsset> loadEmbeddedWebAssets();
+    static const std::unordered_map<std::string, EmbeddedAsset>& getSharedWebAssets();
     static juce::String getMimeTypeForExtension (const juce::String& extension);
     std::optional<juce::WebBrowserComponent::Resource> getResource (const juce::String& url) const;
 
     LFOLensAudioProcessor& audioProcessor;
-    std::unordered_map<std::string, EmbeddedAsset> assetCache;
     juce::WebBrowserComponent webView;
 
     bool pageReady { false };
     uint32_t lastForwardedMidiSeq { 0 };
+    double lastForwardedBpm { -1.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LFOLensAudioProcessorEditor)
 };

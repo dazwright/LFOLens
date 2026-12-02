@@ -141,10 +141,11 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
               type="button"
               aria-pressed={lfo.stepSeqEnabled}
               onClick={() => onToggleEnabled(lfo.id, !lfo.stepSeqEnabled)}
-              title={
+              data-tip-title="Step Sequencer Power"
+              data-tip={
                 lfo.stepSeqEnabled
-                  ? 'Disable Step Sequencer mode and return to single LFO waveform'
-                  : 'Enable Step Sequencer mode to chain up to 16 waveform steps'
+                  ? 'Turn off Step Sequencer and return this LFO to its single waveform.'
+                  : 'Turn on Step Sequencer to chain 2 to 16 different waveform shapes in a loop.'
               }
               className={`flex items-center gap-1.5 rounded-[2px] border px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                 lfo.stepSeqEnabled
@@ -168,6 +169,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
               className="flex items-center rounded-[2px] border border-[#303540] bg-[#0e1014]"
               role="group"
               aria-label="Sequence Step Length"
+              data-tip-title="Sequence Length"
+              data-tip="Set how many waveform steps (2 to 16) play in one full LFO cycle."
             >
               <span className="border-r border-white/[0.06] px-2 py-0.5 font-mono text-[9px] tracking-wider text-[#7f8795]">
                 LEN
@@ -202,6 +205,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
                   key={len}
                   type="button"
                   onClick={() => onChangeLength(lfo.id, len)}
+                  data-tip-title={`${len}-Step Loop`}
+                  data-tip={`Quickly set the sequencer loop length to ${len} steps.`}
                   className={`rounded-[1px] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums transition-colors ${
                     activeLen === len
                       ? 'bg-[#2a313c] text-[#f3f5f8]'
@@ -216,7 +221,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
             <button
               type="button"
               onClick={() => onRandomiseSeq(lfo.id)}
-              title="Generate a new rhythmic 16-step sequence of waveforms, durations, and morph glides"
+              data-tip-title="Randomise Sequence"
+              data-tip="Generate a fresh rhythmic pattern of waveforms, step lengths, and morph glides."
               className="flex items-center gap-1 rounded-[2px] border border-[#3e4552] bg-[#171a22] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#cfd5de] transition-colors hover:border-[#aeb6c2] hover:text-white whitespace-nowrap"
             >
               <Dices className="h-3 w-3 text-[#aeb6c2]" />
@@ -245,6 +251,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
               key={idx}
               type="button"
               onClick={() => setSelectedStepIdx(idx)}
+              data-tip-title={`Step ${padStepNum(idx)} · ${meta?.label ?? 'Sine'}`}
+              data-tip="Click to select this step and edit its waveform shape, relative duration, and morph glide."
               style={
                 isPlaying
                   ? {
@@ -410,7 +418,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
                       onClick={() =>
                         onUpdateStep(lfo.id, clampedSelectedIdx, { duration: dur })
                       }
-                      title={`Set Step ${padStepNum(clampedSelectedIdx)} relative duration to ${formatDurationLabel(dur)}`}
+                      data-tip-title={`Step Duration · ${formatDurationLabel(dur)}`}
+                      data-tip={`Make Step ${padStepNum(clampedSelectedIdx)} take ${formatDurationLabel(dur)} relative time inside the loop.`}
                       className={`rounded-[2px] border px-2 py-1 font-mono text-[10px] font-semibold tabular-nums transition-colors ${
                         isActiveDur
                           ? 'border-amber-400/70 bg-amber-500/18 text-amber-100'
@@ -440,6 +449,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
                 }
                 size="sm"
                 disabled={bypassed}
+                tooltipTitle="Step Morph Glide"
+                tooltip="Controls how smoothly this step's waveform glides into the next step. Set to 0% (Cut) for an instant switch."
                 onChange={(v) =>
                   onUpdateStep(
                     lfo.id,
@@ -460,7 +471,8 @@ export const StepSequencerBay: React.FC<StepSequencerBayProps> = ({
                 type="button"
                 disabled={bypassed}
                 onClick={() => onApplyMorphAll(lfo.id, selectedStep.morph)}
-                title="Apply this step's morph amount to all steps in the sequence"
+                data-tip-title="Apply Morph to All Steps"
+                data-tip="Copy this step's morph glide amount to every step in the sequence."
                 className="rounded-[2px] border border-[#303540] bg-[#161920] px-2 py-1 font-mono text-[9px] font-semibold tracking-wider text-[#aeb6c2] transition-colors hover:border-[#8e96a3] hover:text-white disabled:opacity-35 whitespace-nowrap"
               >
                 APPLY ALL

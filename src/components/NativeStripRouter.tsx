@@ -127,6 +127,8 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
             <button
               type="button"
               onClick={onAddExternalTarget}
+              data-tip-title="Add Strip Parameter"
+              data-tip="Creates a new MIDI CC output slot that an LFO can modulate. Pick an LFO from its dropdown, then use PULSE to link it to a synth knob."
               className="flex items-center gap-1.5 rounded-[3px] border border-[#4b5260] bg-[#191c22] px-2.5 py-1 text-[11px] font-medium text-[#e5e8ee] transition-colors hover:border-[#aeb6c2] whitespace-nowrap"
             >
               <Plus className="h-3 w-3 text-amber-400" />
@@ -175,7 +177,8 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveTarget(target.id)}
-                      title="Remove parameter target"
+                      data-tip-title="Remove Parameter"
+                      data-tip="Deletes this MIDI CC target slot and unlinks any LFO assigned to it."
                       className="rounded-[2px] p-1 text-[#6e7582] transition-colors hover:bg-white/[0.06] hover:text-[#e5e8ee]"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -184,7 +187,11 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
 
                   {/* External MIDI CC / Channel selectors */}
                   <div className="flex items-center gap-1.5">
-                    <div className="relative min-w-0 flex-1">
+                    <div
+                      className="relative min-w-0 flex-1"
+                      data-tip-title="MIDI CC Number"
+                      data-tip="Choose which MIDI CC number (1–119) LFO Lens transmits to your synth or effect for this parameter."
+                    >
                       <select
                         aria-label={`MIDI CC number for ${target.name}`}
                         value={target.cc}
@@ -214,7 +221,11 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                       <ChevronDown className="pointer-events-none absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 text-[#7e8592]" />
                     </div>
 
-                    <div className="relative w-14 shrink-0">
+                    <div
+                      className="relative w-14 shrink-0"
+                      data-tip-title="MIDI Channel"
+                      data-tip="Select the MIDI channel (1–16) used to send this CC to your downstream synth."
+                    >
                       <select
                         aria-label={`MIDI channel for ${target.name}`}
                         value={target.channel}
@@ -238,7 +249,8 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                     <button
                       type="button"
                       onClick={() => handlePulseClick(target)}
-                      title="Send an isolated 1.2s CC sweep so your synth's MIDI Learn locks onto only this CC"
+                      data-tip-title="PULSE — Link to Synth Knob"
+                      data-tip="Click LEARN on your synth knob first, then click PULSE here. It pauses other LFOs for 1 second and sends only this CC so your synth locks onto it."
                       className={`flex items-center gap-1 rounded-[2px] border px-1.5 py-1 font-mono text-[9px] font-semibold tracking-wide transition-colors whitespace-nowrap ${
                         isPulsing
                           ? 'border-amber-400 bg-amber-400/20 text-amber-200'
@@ -252,7 +264,8 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                     <button
                       type="button"
                       onClick={() => handleToggleDetect(target.id)}
-                      title="Listen for the next incoming MIDI CC to fill this CC number"
+                      data-tip-title="DETECT — Copy Incoming CC"
+                      data-tip="Optional reverse learn: click DETECT, then wiggle a hardware MIDI knob or synth control to auto-fill its CC number here."
                       className={`flex items-center gap-1 rounded-[2px] border px-1.5 py-1 font-mono text-[9px] font-semibold transition-colors whitespace-nowrap ${
                         isDetecting
                           ? 'border-[#5ec9e6] bg-[#102630] text-[#8ee3f8]'
@@ -264,7 +277,11 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                     </button>
 
                     {/* Dedicated LFO Selector Dropdown right next to DETECT */}
-                    <div className="relative">
+                    <div
+                      className="relative"
+                      data-tip-title="LFO Assignment"
+                      data-tip="Choose which LFO channel (01–06) modulates this MIDI CC target."
+                    >
                       <select
                         aria-label={`Select LFO controlling ${target.name}`}
                         value={assignedLfo ? String(assignedLfo.id) : ''}
@@ -327,6 +344,8 @@ export const NativeStripRouter: React.FC<NativeStripRouterProps> = ({
                     onGestureEnd={onEndGesture}
                     onLearnCapture={onLearnCapture}
                     onClearModulation={onClearModulation}
+                    tooltipTitle={`Base Value (CC ${target.cc})`}
+                    tooltip="Sets the center/resting MIDI CC value (0–127) that the assigned LFO modulates around. Double-click to reset."
                   />
                 </div>
               </div>

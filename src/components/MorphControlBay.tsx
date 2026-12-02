@@ -124,6 +124,8 @@ export const MorphControlBay: React.FC<MorphControlBayProps> = ({
         <button
           type="button"
           onClick={() => onEditingShapeSlotChange('A')}
+          data-tip-title="Edit Shape A"
+          data-tip="Select Shape A so waveform buttons and curve pointers edit the starting shape of the morph."
           className={`relative flex min-w-[168px] flex-1 items-center justify-between gap-3 rounded-[3px] border px-3 py-2 text-left transition-colors ${
             editingShapeSlot === 'A'
               ? 'border-[#aeb6c2]/80 bg-[#1e222b] text-[#f3f5f8]'
@@ -166,7 +168,8 @@ export const MorphControlBay: React.FC<MorphControlBayProps> = ({
             <button
               type="button"
               onClick={() => onCopyAToB(lfo.id)}
-              title="Save a copy of Shape A (including pointers) into Shape B"
+              data-tip-title="Copy Shape A → B"
+              data-tip="Duplicate Shape A (including custom sculpt pointers) into Shape B as a starting point."
               className="flex items-center justify-center gap-1 rounded-[2px] border border-[#343a46] bg-[#171a21] px-2 py-1 font-mono text-[10px] text-[#c7ccd4] transition-colors hover:border-[#8e96a3] hover:text-white whitespace-nowrap"
             >
               <Copy className="h-2.5 w-2.5" />
@@ -175,7 +178,8 @@ export const MorphControlBay: React.FC<MorphControlBayProps> = ({
             <button
               type="button"
               onClick={() => onSwapAB(lfo.id)}
-              title="Swap saved Shape A and Shape B"
+              data-tip-title="Swap Shapes A ↔ B"
+              data-tip="Exchange Shape A and Shape B while keeping your current Morph blend position."
               className="flex items-center justify-center gap-1 rounded-[2px] border border-[#343a46] bg-[#171a21] px-2 py-1 font-mono text-[10px] text-[#c7ccd4] transition-colors hover:border-[#8e96a3] hover:text-white whitespace-nowrap"
             >
               <ArrowLeftRight className="h-2.5 w-2.5" />
@@ -193,6 +197,8 @@ export const MorphControlBay: React.FC<MorphControlBayProps> = ({
               displayValue={formatMorphDisplay(lfo.morph)}
               size="sm"
               disabled={bypassed}
+              tooltipTitle="Shape Morph Blend"
+              tooltip="Smoothly transforms the LFO waveform from Shape A (0%) to Shape B (100%). Can also be modulated by another LFO."
               assignedLfos={assignedMorphLfos}
               isDropCandidate={isDropCandidate}
               isDropHovered={hoveredParamId === morphParamId}
@@ -238,6 +244,8 @@ export const MorphControlBay: React.FC<MorphControlBayProps> = ({
         <button
           type="button"
           onClick={() => onEditingShapeSlotChange('B')}
+          data-tip-title="Edit Shape B"
+          data-tip="Select Shape B so waveform buttons and curve pointers edit the destination shape of the morph."
           className={`relative flex min-w-[168px] flex-1 items-center justify-between gap-3 rounded-[3px] border px-3 py-2 text-left transition-colors ${
             editingShapeSlot === 'B'
               ? 'border-[#d8e3ef]/80 bg-[#1e222b] text-[#f3f5f8]'

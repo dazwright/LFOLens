@@ -11,7 +11,7 @@ import { clamp, wrap01 } from './math';
 
 export type CopyableLfoSettings = Omit<
   LfoSlot,
-  'id' | 'label' | 'accentHex' | 'enabled' | 'internalFunction' | 'targetParamId'
+  'id' | 'label' | 'accentHex' | 'enabled' | 'targetParamId'
 >;
 
 /**
@@ -30,7 +30,7 @@ export function applyLfoDirection(
     return p <= 0 ? 1 : 1 - p;
   }
   if (direction === 'pingpong') {
-    const isReverseLeg = (Math.abs(Math.floor(cycleIdx)) % 2) === 1;
+    const isReverseLeg = Math.abs(Math.floor(cycleIdx)) % 2 === 1;
     return isReverseLeg ? 1 - p : p;
   }
   return p;
@@ -57,16 +57,6 @@ export function cloneWaveShape(shape: SavedWaveShape): SavedWaveShape {
     waveform: shape.waveform,
     customNodes: cloneControlPoints(shape.customNodes),
     warpNodes: cloneControlPoints(shape.warpNodes),
-  };
-}
-
-export function cloneLfoSlot(slot: LfoSlot): LfoSlot {
-  return {
-    ...slot,
-    customNodes: cloneControlPoints(slot.customNodes),
-    warpNodes: cloneControlPoints(slot.warpNodes),
-    stepSeqSteps: slot.stepSeqSteps.map((st) => ({ ...st })),
-    morphTarget: cloneWaveShape(slot.morphTarget),
   };
 }
 
@@ -103,11 +93,11 @@ export function extractCopyableLfoSettings(slot: LfoSlot): CopyableLfoSettings {
   };
 }
 
+/** Builds a clean paste patch for a target LFO, preventing self-crossfade loops. */
 export function buildPasteLfoPatch(
   settings: CopyableLfoSettings,
   targetLfoId: number
 ): Partial<LfoSlot> {
-  // Prevent an LFO from crossfading with itself when pasting into its own crossfade source
   const safeCrossfadeSourceId =
     settings.crossfadeSourceId === targetLfoId ? null : settings.crossfadeSourceId;
   const safeCrossfadeAmount = safeCrossfadeSourceId === null ? 0 : settings.crossfadeAmount;
@@ -119,7 +109,6 @@ export function buildPasteLfoPatch(
       label: '',
       accentHex: '',
       enabled: false,
-      internalFunction: 'none',
       targetParamId: null,
     }),
     crossfadeSourceId: safeCrossfadeSourceId,

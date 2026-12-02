@@ -188,6 +188,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
         <button
           type="button"
           onClick={() => onSelectSourceChannel(lfo.id, null)}
+          data-tip-title="Disable Channel Crossfade"
+          data-tip={`Output only LFO 0${lfo.id} with no second LFO blended in.`}
           className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors whitespace-nowrap ${
             sourceLfo === null
               ? 'border-[#aeb6c2]/80 bg-[#232730] text-[#f3f5f8]'
@@ -204,6 +206,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
               key={cand.id}
               type="button"
               onClick={() => onSelectSourceChannel(lfo.id, cand.id)}
+              data-tip-title={`Blend with LFO 0${cand.id}`}
+              data-tip={`Mix LFO 0${cand.id}'s live output into LFO 0${lfo.id} to build complex compound curves.`}
               style={
                 isSelected
                   ? {
@@ -275,6 +279,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
             displayValue={formatXfadeDisplay(lfo.crossfadeAmount, lfo.id, sourceLfo?.id ?? null)}
             size="sm"
             disabled={bypassed || sourceLfo === null}
+            tooltipTitle="Channel Crossfade Mix"
+            tooltip="Blends between the primary LFO (left) and the layered blend LFO (right)."
             assignedLfos={assignedXfadeLfos}
             isDropCandidate={isDropCandidate && sourceLfo !== null}
             isDropHovered={hoveredParamId === xfadeParamId}
@@ -293,7 +299,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
                 type="button"
                 disabled={bypassed || !sourceLfo}
                 onClick={() => onUpdateCrossfadeAmount(lfo.id, 0.5)}
-                title="Snap crossfade to equal 50/50 channel blend"
+                data-tip-title="Equal 50/50 Blend"
+                data-tip="Snap the crossfade slider to an equal 50/50 mix of both LFOs."
                 className="flex items-center gap-0.5 rounded-[2px] border border-[#303540] bg-[#161920] px-1.5 py-[1px] text-[8.5px] text-[#aeb6c2] transition-colors hover:border-[#8e96a3] hover:text-white disabled:opacity-35"
               >
                 <Equal className="h-2.5 w-2.5" />
@@ -312,6 +319,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round((sourceLfo ? lfo.crossfadeAmount : 0) * 100)}
+              data-tip-title="Crossfade Fader"
+              data-tip="Drag left or right to mix between the two LFO channels."
               onPointerDown={handleTrackPointerDown}
               onPointerMove={handleTrackPointerMove}
               onPointerUp={handleTrackPointerUp}
@@ -395,7 +404,8 @@ export const ChannelCrossfadeBay: React.FC<ChannelCrossfadeBayProps> = ({
                   <button
                     type="button"
                     onClick={() => onJumpToLfo(sourceLfo.id)}
-                    title={`Switch workspace tab to edit LFO 0${sourceLfo.id}`}
+                    data-tip-title={`Edit LFO 0${sourceLfo.id}`}
+                    data-tip={`Switch the main workspace to edit the layered blend source LFO 0${sourceLfo.id}.`}
                     className="rounded-[2px] p-0.5 text-[#8d95a3] transition-colors hover:bg-white/10 hover:text-white"
                   >
                     <ExternalLink className="h-2.5 w-2.5" />

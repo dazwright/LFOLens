@@ -96,7 +96,6 @@ juce::WebBrowserComponent::Options LFOLensAudioProcessorEditor::createWebViewOpt
 LFOLensAudioProcessorEditor::LFOLensAudioProcessorEditor (LFOLensAudioProcessor& processorRef)
     : AudioProcessorEditor (&processorRef),
       audioProcessor (processorRef),
-      assetCache (loadEmbeddedWebAssets()),
       webView (createWebViewOptions (*this))
 {
     addAndMakeVisible (webView);
@@ -116,17 +115,26 @@ LFOLensAudioProcessorEditor::~LFOLensAudioProcessorEditor()
     stopTimer();
 }
 
-/** Pushes live host BPM and incoming MIDI CC events to the WebView at ~30Hz. */
+/** Pushes live host BPM and incoming MIDI CC events to the WebView only when changed. */
 void LFOLensAudioProcessorEditor::timerCallback()
 {
     if (! pageReady)
         return;
 
-    auto* payload = new juce::DynamicObject();
-    payload->setProperty ("bpm", audioProcessor.getHostBpm());
-
+    const double bpm = audioProcessor.getHostBpm();
     const auto midiSnap = audioProcessor.getLastIncomingMidi();
-    if (midiSnap.seq != lastForwardedMidiSeq)
+    const bool bpmChanged = std::abs (bpm - lastForwardedBpm) >= 0.05;
+    const bool midiChanged = midiSnap.seq != lastForwardedMidiSeq;
+
+    if (! bpmChanged && ! midiChanged)
+        return;
+
+    lastForwardedBpm = bpm;
+
+    auto* payload = new juce::DynamicObject();
+    payload->setProperty ("bpm", bpm);
+
+    if (midiChanged)
     {
         lastForwardedMidiSeq = midiSnap.seq;
         auto* midiObj = new juce::DynamicObject();
@@ -227,40 +235,45 @@ void LFOLensAudioProcessorEditor::handleModFrame (const juce::var& message)
     audioProcessor.clearUnusedMidiCcSlots (activeSlotCount);
 }
 
-/** Extracts the embedded Vite web UI zip archive into an in-memory map once on editor open. */
-std::unordered_map<std::string, LFOLensAudioProcessorEditor::EmbeddedAsset>
-LFOLensAudioProcessorEditor::loadEmbeddedWebAssets()
+/** Extracts the embedded Vite web UI zip archive once per process and shares it across instances. */
+const std::unordered_map<std::string, LFOLensAudioProcessorEditor::EmbeddedAsset>&
+LFOLensAudioProcessorEditor::getSharedWebAssets()
 {
-    std::unordered_map<std::string, EmbeddedAsset> cache;
-
-    juce::MemoryInputStream zipStream (LFOLensBinaryData::web_dist_zip,
-                                       static_cast<size_t> (LFOLensBinaryData::web_dist_zipSize),
-                                       false);
-    juce::ZipFile archive (zipStream);
-
-    const int entryCount = archive.getNumEntries();
-    for (int i = 0; i < entryCount; ++i)
+    static const auto cache = []()
     {
-        const auto* entry = archive.getEntry (i);
-        if (entry == nullptr || entry->filename.endsWithChar ('/'))
-            continue;
+        std::unordered_map<std::string, EmbeddedAsset> map;
 
-        if (auto entryStream = std::unique_ptr<juce::InputStream> (archive.createStreamForEntry (i)))
+        juce::MemoryInputStream zipStream (LFOLensBinaryData::web_dist_zip,
+                                           static_cast<size_t> (LFOLensBinaryData::web_dist_zipSize),
+                                           false);
+        juce::ZipFile archive (zipStream);
+
+        const int entryCount = archive.getNumEntries();
+        for (int i = 0; i < entryCount; ++i)
         {
-            juce::MemoryBlock block;
-            entryStream->readIntoMemoryBlock (block);
+            const auto* entry = archive.getEntry (i);
+            if (entry == nullptr || entry->filename.endsWithChar ('/'))
+                continue;
 
-            std::vector<std::byte> bytes (block.getSize());
-            if (block.getSize() > 0)
-                std::memcpy (bytes.data(), block.getData(), block.getSize());
+            if (auto entryStream = std::unique_ptr<juce::InputStream> (archive.createStreamForEntry (i)))
+            {
+                juce::MemoryBlock block;
+                entryStream->readIntoMemoryBlock (block);
 
-            const auto normalized = normalizeAssetPath (entry->filename);
-            const auto ext = normalized.fromLastOccurrenceOf (".", false, false).toLowerCase();
+                std::vector<std::byte> bytes (block.getSize());
+                if (block.getSize() > 0)
+                    std::memcpy (bytes.data(), block.getData(), block.getSize());
 
-            cache.emplace (normalized.toStdString(),
-                           EmbeddedAsset { std::move (bytes), getMimeTypeForExtension (ext) });
+                const auto normalized = normalizeAssetPath (entry->filename);
+                const auto ext = normalized.fromLastOccurrenceOf (".", false, false).toLowerCase();
+
+                map.emplace (normalized.toStdString(),
+                             EmbeddedAsset { std::move (bytes), getMimeTypeForExtension (ext) });
+            }
         }
-    }
+
+        return map;
+    }();
 
     return cache;
 }
@@ -268,6 +281,7 @@ LFOLensAudioProcessorEditor::loadEmbeddedWebAssets()
 std::optional<juce::WebBrowserComponent::Resource> LFOLensAudioProcessorEditor::getResource (
     const juce::String& url) const
 {
+    const auto& assetCache = getSharedWebAssets();
     const auto normalized = normalizeAssetPath (url);
     auto it = assetCache.find (normalized.toStdString());
 

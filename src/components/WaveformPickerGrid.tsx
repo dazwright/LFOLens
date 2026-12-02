@@ -65,7 +65,8 @@ export const WaveformPickerGrid: React.FC<WaveformPickerGridProps> = React.memo(
               key={w.id}
               type="button"
               disabled={disabled}
-              title={`${titlePrefix} ${w.label}`}
+              data-tip-title={w.label}
+              data-tip={`${titlePrefix} ${w.label} waveform shape.`}
               onClick={() => onSelect(w)}
               className={
                 compact

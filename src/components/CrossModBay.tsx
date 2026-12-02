@@ -179,10 +179,11 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                   `${crossMod.enabled ? 'Disable' : 'Enable'} Cross-Mod (LFO 0${crossMod.sourceLfoId} → LFO 0${crossMod.targetLfoId})`
                 )
               }
-              title={
+              data-tip-title="Cross-Modulation Power"
+              data-tip={
                 crossMod.enabled
-                  ? 'Disable Cross-Modulation routing'
-                  : `Engage Cross-Modulation: LFO 0${crossMod.sourceLfoId} modulates LFO 0${crossMod.targetLfoId}`
+                  ? 'Turn off Cross-Modulation so the carrier LFO runs at its own fixed rate and depth.'
+                  : `Turn on Cross-Modulation so LFO 0${crossMod.sourceLfoId} dynamically modulates LFO 0${crossMod.targetLfoId}.`
               }
               className={`flex items-center gap-1.5 rounded-[2px] border px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
                 crossMod.enabled
@@ -203,6 +204,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                     'Cross-Mod Route: LFO 01 → LFO 02'
                   )
                 }
+                data-tip-title="Reset XMOD Route"
+                data-tip="Reset Cross-Modulation back to the default LFO 01 modulating LFO 02 routing."
                 className="rounded-[2px] border border-[#303540] bg-[#161920] px-2 py-0.5 font-mono text-[9.5px] font-semibold text-[#aeb6c2] transition-colors hover:border-[#E07A5F]/65 hover:text-white whitespace-nowrap"
               >
                 RESET L1 → L2
@@ -250,7 +253,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToLfo(sourceLfo.id)}
-                title={`Select LFO 0${sourceLfo.id} tab`}
+                data-tip-title={`Edit LFO 0${sourceLfo.id}`}
+                data-tip={`Switch the main workspace to edit the Modulator LFO 0${sourceLfo.id}.`}
                 className="rounded-[2px] p-0.5 text-[#8d95a3] transition-colors hover:bg-white/10 hover:text-white"
               >
                 <ExternalLink className="h-2.5 w-2.5" />
@@ -284,6 +288,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                   key={slot.id}
                   type="button"
                   onClick={() => handleSelectSource(slot.id)}
+                  data-tip-title={`Modulator: LFO 0${slot.id}`}
+                  data-tip={`Use LFO 0${slot.id} as the source that pushes the carrier LFO's speed or depth.`}
                   style={
                     isSel
                       ? {
@@ -323,6 +329,12 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
             >
               {TARGET_MODES.map((m) => {
                 const isAct = crossMod.targetParam === m.id;
+                const modeTip =
+                  m.id === 'rate'
+                    ? 'Modulator speeds up and slows down the carrier LFO (FM).'
+                    : m.id === 'depth'
+                      ? 'Modulator swells and shrinks the carrier LFO strength (AM).'
+                      : 'Modulator controls both speed (FM) and strength (AM) of the carrier LFO at once.';
                 return (
                   <button
                     key={m.id}
@@ -333,6 +345,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                         `Cross-Mod Target: ${m.label}`
                       )
                     }
+                    data-tip-title={`XMOD Target · ${m.label}`}
+                    data-tip={modeTip}
                     className={`rounded-[1px] px-2 py-0.5 font-mono text-[9.5px] font-semibold transition-colors whitespace-nowrap ${
                       isAct
                         ? 'bg-[#E07A5F]/25 text-[#ffe1d7]'
@@ -361,6 +375,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                 )}%`}
                 size="sm"
                 disabled={bypassed || !rateActive}
+                tooltipTitle="Cross-Mod Rate (FM)"
+                tooltip="How strongly the modulator LFO speeds up and slows down the carrier LFO. Negative values invert the direction."
                 onChange={(norm) =>
                   onUpdateCrossMod(
                     { rateAmount: Number((norm * 2 - 1).toFixed(2)) },
@@ -384,6 +400,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                 )}%`}
                 size="sm"
                 disabled={bypassed || !depthActive}
+                tooltipTitle="Cross-Mod Depth (AM)"
+                tooltip="How strongly the modulator LFO swells and fades the carrier LFO's output depth."
                 onChange={(norm) =>
                   onUpdateCrossMod(
                     { depthAmount: Number((norm * 2 - 1).toFixed(2)) },
@@ -457,7 +475,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToLfo(targetLfo.id)}
-                title={`View modulated LFO 0${targetLfo.id} on main CRT lens`}
+                data-tip-title={`View Carrier LFO 0${targetLfo.id}`}
+                data-tip={`Switch the main waveform display to LFO 0${targetLfo.id} to watch its cross-modulated motion.`}
                 className="flex items-center gap-1 rounded-[2px] border border-[#303540] bg-[#101318] px-1.5 py-[1px] font-mono text-[8.5px] text-[#aeb6c2] transition-colors hover:border-[#7c8594] hover:text-white"
               >
                 <span>VIEW</span>
@@ -492,6 +511,8 @@ export const CrossModBay: React.FC<CrossModBayProps> = ({
                   key={slot.id}
                   type="button"
                   onClick={() => handleSelectTarget(slot.id)}
+                  data-tip-title={`Carrier: LFO 0${slot.id}`}
+                  data-tip={`Choose LFO 0${slot.id} as the destination whose rate or depth gets modulated.`}
                   style={
                     isSel
                       ? {

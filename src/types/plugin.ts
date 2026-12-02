@@ -28,11 +28,7 @@ export type SyncDivision =
   | '1/16T'
   | '1/32';
 
-export type FilterMode = 'lowpass' | 'bandpass' | 'highpass';
-
-export type PlayPattern = 'chords' | 'arp' | 'drone' | 'manual';
-
-export type InternalFunctionType = 'none' | 'filter' | 'gate' | 'pan';
+export type PlayPattern = 'chords' | 'arp' | 'drone';
 
 export type LfoDirection = 'forward' | 'reverse' | 'pingpong';
 
@@ -71,9 +67,7 @@ export interface LfoSlot {
   delay: number; // 0..1 -> 0ms..4000ms hold before modulation starts
   rise: number; // 0..1 -> 0ms..4000ms smooth ramp up to 100% depth
   envRetrig: boolean;
-  // Optional Internal Function assignment (Filter / Gate / Pan)
-  internalFunction: InternalFunctionType;
-  // Modulation Target ID (external strip parameter or internal LFO morph/xfade)
+  // Modulation Target ID (external MIDI CC strip target or internal LFO morph/xfade)
   targetParamId: string | null;
   // Deliberate adjustable pointer nodes for Custom mode (Shape A)
   customNodes: ControlPoint[];
@@ -114,8 +108,6 @@ export interface CrossModRouting {
   depthAmount: number; // -1..1 bipolar AM depth
 }
 
-export type PluginCategory = 'builtin' | 'instrument' | 'effect';
-
 export interface ParamMeta {
   id: string;
   pluginId: string;
@@ -125,32 +117,6 @@ export interface ParamMeta {
   defaultValue: number; // normalized 0..1
   unit: string;
   formatValue: (norm: number) => string;
-}
-
-export interface PluginUnit {
-  id: string;
-  slotIndex: number;
-  name: string;
-  modelCode: string;
-  category: PluginCategory;
-  format: 'VST3' | 'AU' | 'Internal';
-  installed: boolean;
-  bypassed: boolean;
-  description: string;
-  params: ParamMeta[];
-}
-
-export interface FactoryPreset {
-  id: string;
-  name: string;
-  category: string;
-  bpm: number;
-  filterMode: FilterMode;
-  pattern: PlayPattern;
-  params: Record<string, number>;
-  lfos: Array<
-    Partial<Omit<LfoSlot, 'id' | 'label' | 'accentHex'>> & { id: number }
-  >;
 }
 
 export interface DragModState {
@@ -164,31 +130,23 @@ export interface DragModState {
 }
 
 export interface LiveTelemetry {
-  lfoOutputs: Record<number, number>; // -1..1 (after ADS envelope)
+  lfoOutputs: Record<number, number>; // -1..1 (after Delay/Rise envelope)
   lfoPhases: Record<number, number>; // 0..1
   lfoCycles: Record<number, number>; // integer cycle counter per LFO
   lfoEnvLevels: Record<number, number>; // 0..1
-  lfoHumanizeDepthFactor: Record<number, number>; // ~0.89..1.11 when humanize active
-  lfoHumanizeRateFactor: Record<number, number>; // ~0.93..1.07 when humanize active
+  lfoHumanizeDepthFactor: Record<number, number>; // ~0.84..1.16 when humanize active
+  lfoHumanizeRateFactor: Record<number, number>; // ~0.88..1.12 when humanize active
   lfoCrossModRateFactor: Record<number, number>; // 0.125..8.0 instantaneous FM rate multiplier
-  lfoCrossModDepthFactor: Record<number, number>; // 0..2.0 instantaneous AM depth multiplier
+  lfoCrossModDepthFactor: Record<number, number>; // -1.5..2.0 instantaneous AM depth multiplier
   effectiveParams: Record<string, number>; // 0..1
-  vuLeft: number;
-  vuRight: number;
-  peakLeft: boolean;
-  peakRight: boolean;
-  activeChordName: string;
   isPlaying: boolean;
 }
 
-export type StripTargetKind = 'external' | 'internal';
-
 export interface StripCcTarget {
   id: string;
-  kind: StripTargetKind; // 'external' = outgoing MIDI CC, 'internal' = LFO Lens parameter
+  kind: 'external';
   name: string;
-  channel: number; // 1..16 (used for external MIDI CC targets)
-  cc: number; // 1..119 (used for external MIDI CC targets)
-  internalParamId?: string; // Target internal param ID when kind === 'internal'
+  channel: number; // 1..16
+  cc: number; // 1..119
   defaultValue: number; // 0..1
 }

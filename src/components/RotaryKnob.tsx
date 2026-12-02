@@ -36,6 +36,8 @@ interface RotaryKnobProps {
   onLearnCapture?: (paramId: string) => void;
   onClearModulation?: (lfoId: number) => void;
   disabled?: boolean;
+  tooltipTitle?: string;
+  tooltip?: string;
 }
 
 
@@ -60,6 +62,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   onLearnCapture,
   onClearModulation,
   disabled = false,
+  tooltipTitle,
+  tooltip,
 }) => {
   const midi = useMidiLearn();
   const resolvedMidiId = midiId ?? paramId;
@@ -159,6 +163,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         disabled ? 'opacity-45' : ''
       }`}
       data-param-id={paramId}
+      data-tip-title={tooltipTitle}
+      data-tip={tooltip}
     >
       {/* Knob dial housing */}
       <div
@@ -281,10 +287,11 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
               midiMapping && (
                 <button
                   type="button"
-                  title={
+                  data-tip-title={`MIDI CC ${midiMapping.cc}`}
+                  data-tip={
                     isMidiLearnActive
-                      ? `Linked to MIDI Ch ${midiMapping.channel} CC ${midiMapping.cc} — click to unlink`
-                      : `Linked to MIDI Ch ${midiMapping.channel} CC ${midiMapping.cc} (${midiMapping.deviceName})`
+                      ? `Linked to MIDI Ch ${midiMapping.channel} · CC ${midiMapping.cc}. Click to unlink this hardware control.`
+                      : `Controlled by hardware MIDI Ch ${midiMapping.channel} · CC ${midiMapping.cc} (${midiMapping.deviceName}).`
                   }
                   onClick={(e) => {
                     e.stopPropagation();
@@ -309,10 +316,11 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         {assignedLfos.length > 0 && (
           <div className="absolute -right-1 -top-1 flex items-center gap-0.5">
             {assignedLfos.slice(0, 2).map((badge) => (
-              <button
-                key={badge.lfoId}
-                type="button"
-                title={`Modulated by LFO ${badge.lfoId} — click to unassign`}
+                <button
+                  key={badge.lfoId}
+                  type="button"
+                  data-tip-title={`LFO 0${badge.lfoId} Assigned`}
+                  data-tip={`This parameter is modulated by LFO 0${badge.lfoId}. Click this badge to unlink it.`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onClearModulation?.(badge.lfoId);

@@ -1763,10 +1763,11 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             type="button"
             aria-pressed={selectedLfo.frozen}
             onClick={() => onToggleFreeze(selectedLfo.id)}
-            title={
+            data-tip-title={selectedLfo.frozen ? 'Release Freeze' : 'Freeze LFO Output'}
+            data-tip={
               selectedLfo.frozen
-                ? `Release Freeze on LFO 0${selectedLfo.id} to resume live oscillation`
-                : `Freeze LFO 0${selectedLfo.id} output at its current instantaneous value until manually released`
+                ? `Resumes live oscillation on LFO 0${selectedLfo.id}.`
+                : `Pauses LFO 0${selectedLfo.id} right where it is and holds its current output value steady until you release it.`
             }
             className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
               selectedLfo.frozen
@@ -1786,12 +1787,11 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             type="button"
             aria-pressed={drawMode}
             onClick={() => setDrawMode((prev) => !prev)}
-            title={
+            data-tip-title="Free-Hand Draw Mode"
+            data-tip={
               drawMode
-                ? 'Exit Free-Hand Drawing Mode'
-                : selectedLfo.quantize
-                  ? `Free-Hand Draw Mode — drag on CRT to paint custom curves snapped to the ${selectedLfo.quantizeSteps}-step Quantize grid`
-                  : 'Free-Hand Draw Mode — drag directly on the CRT display to sketch custom modulation curves'
+                ? 'Click to exit Free-Hand Drawing and return to pointer-node editing.'
+                : 'Sketch your own custom LFO curve directly on the display by dragging with your mouse.'
             }
             className={`flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors whitespace-nowrap ${
               drawMode
@@ -1825,6 +1825,8 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
                 type="button"
                 onClick={handleAddPointerButton}
                 disabled={activeNodes.length >= MAX_POINTERS}
+                data-tip-title="Add Sculpt Pointer"
+                data-tip="Drops a draggable node onto the wave so you can bend peaks and valleys. You can also double-click anywhere on the display."
                 className="flex items-center gap-1 rounded-[3px] border border-[#3e4450] bg-[#181b21] px-2 py-1 font-mono text-[10px] font-medium text-[#d8dce3] transition-colors hover:border-[#aeb6c2] hover:text-white disabled:opacity-40 whitespace-nowrap"
               >
                 <Plus className="h-3 w-3" />
@@ -1835,6 +1837,8 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
                 <button
                   type="button"
                   onClick={handleRemoveSelectedPointer}
+                  data-tip-title="Remove Selected Pointer"
+                  data-tip="Deletes the currently selected node on the waveform. (You can also right-click any node.)"
                   className="flex items-center gap-1 rounded-[3px] border border-[#6e3a32] bg-[#241614] px-2 py-1 font-mono text-[10px] font-medium text-[#efb4a8] transition-colors hover:bg-[#331d1a] whitespace-nowrap"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -1845,10 +1849,11 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
               {canResetPointers && (
                 <button
                   type="button"
-                  title={
+                  data-tip-title={isCustomMode ? 'Reset Custom Shape' : 'Clear Sculpt Pointers'}
+                  data-tip={
                     isCustomMode
-                      ? `Reset Shape ${editingShapeSlot} custom pointers`
-                      : `Clear Shape ${editingShapeSlot} pointers`
+                      ? `Resets Shape ${editingShapeSlot}'s custom control nodes back to default.`
+                      : `Removes all added warp pointers from Shape ${editingShapeSlot} to restore the clean base waveform.`
                   }
                   onClick={() => {
                     if (isCustomMode) {
@@ -1877,7 +1882,8 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
             type="button"
             aria-pressed={showGhosting}
             onClick={() => setShowGhosting((prev) => !prev)}
-            title="Toggle 3-cycle CRT phosphor waveform ghosting trail"
+            data-tip-title="CRT Ghosting Trail (3×)"
+            data-tip="Shows a faint phosphor afterglow of the previous 3 LFO cycles so you can see morphs, drift, and jitter over time."
             className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
               showGhosting
                 ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
@@ -1890,6 +1896,8 @@ export const LensOscilloscope: React.FC<LensOscilloscopeProps> = ({
           <button
             type="button"
             onClick={() => setShowAllOverlay((prev) => !prev)}
+            data-tip-title={showAllOverlay ? 'All Traces Visible' : 'Solo Trace Mode'}
+            data-tip="Toggle between overlaying faint ghost lines for all active LFOs or showing only the currently selected LFO."
             className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] tracking-wide transition-colors whitespace-nowrap ${
               showAllOverlay
                 ? 'border-[#b9c0ca]/60 bg-[#252931] text-[#e6e9ef]'
